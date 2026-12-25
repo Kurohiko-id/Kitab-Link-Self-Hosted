@@ -1,12 +1,11 @@
-import { eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
-import { db } from "@/lib/db";
-import { links } from "@/lib/db/schema";
+import { getSession } from "@/lib/auth/session";
+import { hasPageAccess } from "@/lib/auth/page-session";
 import { recordLinkClick } from "@/lib/db/analytics";
 import { getReferrerHost, getDeviceType, getCountryFromHeaders } from "@/lib/analytics-capture";
 import { getLinkHref } from "@/lib/link-render";
 import { getBaseUrl } from "@/lib/public-page-meta";
-import type { PublicLink } from "@/lib/db/board";
+import { findVisibleLink, type PublicLink } from "@/lib/db/board";
 
 // Semua klik link di halaman publik lewat sini dulu (bukan langsung ke URL asli) ->
 // satu tempat buat nyatet analytics klik sebelum redirect ke tujuan sebenarnya. Ini
@@ -18,8 +17,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ link
     return new NextResponse("Not found", { status: 404 });
   }
 
-  const [link] = await db.select().from(links).where(eq(links.id, id)).limit(1);
-  if (!link) {
+  const row = await findVisibleLink(id);
+  if (!row) {
+    return new NextResponse("Not found", { status: 404 });
+  }
+  const { link, page } = row;
+
+  // ID link berurutan -> tanpa ini tujuan link di page ber-password bisa ditelusuri dari luar.
+  // Pemiliknya sendiri boleh (klik dari preview dashboard).
+  if (page.passwordHash && !(await hasPageAccess(page.id)) && (await getSession())?.userId !== page.userId) {
     return new NextResponse("Not found", { status: 404 });
   }
 

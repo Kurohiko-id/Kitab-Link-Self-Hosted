@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull, or } from "drizzle-orm";
 import { db } from "./index";
 import { imageButtons, linkGroups, links, pages } from "./schema";
 import { sanitizeLinkOverride, type LinkStyleOverride } from "@/lib/link-style";
@@ -219,4 +219,17 @@ export async function getPublicBoardData(pageId: number): Promise<PublicBoardDat
   }
 
   return { groups, ungrouped };
+}
+
+// Satu link buat /r/[linkId], aturan tampilnya SAMA dengan getPublicBoardData: link nonaktif
+// atau yang grupnya di-hide dianggap gak ada. Password page dicek pemanggil (butuh cookies()).
+export async function findVisibleLink(linkId: number) {
+  const [row] = await db
+    .select({ link: links, page: { id: pages.id, userId: pages.userId, passwordHash: pages.passwordHash } })
+    .from(links)
+    .innerJoin(pages, eq(links.pageId, pages.id))
+    .leftJoin(linkGroups, eq(links.groupId, linkGroups.id))
+    .where(and(eq(links.id, linkId), eq(links.isActive, true), or(isNull(links.groupId), eq(linkGroups.isVisible, true))))
+    .limit(1);
+  return row;
 }
