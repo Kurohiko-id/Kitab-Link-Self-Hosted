@@ -6,6 +6,7 @@ import { getDictionary } from "@/lib/i18n";
 import { getLocale } from "@/lib/i18n-server";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { setupFirstAdmin } from "./actions";
 import { SetupForm } from "./setup-form";
 
 // Wajib -- status "udah ada user atau belum" bisa berubah kapan aja (persis begitu setup
@@ -30,7 +31,8 @@ export default async function SetupPage() {
         </div>
         <span className="text-sm font-bold tracking-tight">Kitab Link</span>
       </div>
-      <SetupForm locale={locale} t={t} />
+      {/* .bind() di sini, bukan di form-nya: lihat komentar di app/login/page.tsx. */}
+      <SetupForm action={setupFirstAdmin.bind(null, locale)} t={t} />
       <div className="flex items-center gap-1">
         <ThemeToggle />
         <LanguageSwitcher locale={locale} />

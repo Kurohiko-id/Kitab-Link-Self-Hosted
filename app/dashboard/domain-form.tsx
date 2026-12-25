@@ -21,7 +21,7 @@ export function DomainForm({
   const router = useRouter();
   const [removing, setRemoving] = useState(false);
   const [state, formAction, pending] = useActionState<SetCustomDomainState, FormData>(
-    setCustomDomainAction.bind(null, locale, page.id),
+    (prev, formData) => setCustomDomainAction(locale, page.id, prev, formData),
     undefined,
   );
 

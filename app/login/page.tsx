@@ -6,6 +6,7 @@ import { getDictionary } from "@/lib/i18n";
 import { getLocale } from "@/lib/i18n-server";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { login, verifyTotpLoginAction } from "./actions";
 import { LoginForm } from "./login-form";
 
 // Query DB (cek ada user apa belum) sebelum render sama sekali -- tanpa ini, Next.js
@@ -31,7 +32,10 @@ export default async function LoginPage() {
         </div>
         <span className="text-sm font-bold tracking-tight">Kitab Link</span>
       </div>
-      <LoginForm locale={locale} t={t} />
+      {/* Aksi di-bind di sini (server) lalu dikirim lewat prop, JANGAN `useActionState(aksi.bind(...))`
+          di komponen client: .bind() di sana bikin promise baru tiap render, jadi form yang dikirim
+          sebelum JavaScript kemuat gak pernah selesai di-render. Dijaga aturan di eslint.config.mjs. */}
+      <LoginForm loginAction={login.bind(null, locale)} totpAction={verifyTotpLoginAction.bind(null, locale)} t={t} />
       <div className="flex items-center gap-1">
         <ThemeToggle />
         <LanguageSwitcher locale={locale} />

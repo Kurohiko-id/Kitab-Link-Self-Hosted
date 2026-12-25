@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { Lock, KeyRound, Eye, EyeOff, ArrowRight, CircleAlert } from "lucide-react";
-import { unlockPage } from "./password-actions";
+import type { UnlockState } from "./password-actions";
 import { getPublicDictionary, type PublicLocale } from "@/lib/public-i18n";
 
 // Redesign atas permintaan user (referensi mockup HTML) -- pakai token warna sistem desain
@@ -10,16 +10,14 @@ import { getPublicDictionary, type PublicLocale } from "@/lib/public-i18n";
 // sama dashboard + ngikut dark mode. Font gak di-set di sini sama sekali -- udah ke-inherit
 // dari <body> (font Inter dari app/layout.tsx, sama kayak seluruh app).
 export function PasswordForm({
-  pageId,
-  redirectTo,
+  action,
   locale,
 }: {
-  pageId: number;
-  redirectTo: string;
+  action: (state: UnlockState, formData: FormData) => Promise<UnlockState>;
   locale: PublicLocale;
 }) {
   const pt = getPublicDictionary(locale);
-  const [state, formAction, pending] = useActionState(unlockPage.bind(null, pageId, redirectTo, locale), undefined);
+  const [state, formAction, pending] = useActionState(action, undefined);
   const [showPassword, setShowPassword] = useState(false);
 
   return (

@@ -11,7 +11,7 @@ import type { Dictionary, Locale } from "@/lib/i18n";
 export function SlugForm({ page, t, locale }: { page: { id: number; slug: string }; t: Dictionary; locale: Locale }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState<ChangeSlugState, FormData>(
-    changeSlugAction.bind(null, locale, page.id),
+    (prev, formData) => changeSlugAction(locale, page.id, prev, formData),
     undefined,
   );
 

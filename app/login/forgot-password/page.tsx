@@ -3,6 +3,7 @@ import { getDictionary } from "@/lib/i18n";
 import { getLocale } from "@/lib/i18n-server";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { requestPasswordReset } from "../actions";
 import { ForgotPasswordForm } from "./forgot-password-form";
 
 export default async function ForgotPasswordPage() {
@@ -17,7 +18,8 @@ export default async function ForgotPasswordPage() {
         </div>
         <span className="text-sm font-bold tracking-tight">Kitab Link</span>
       </div>
-      <ForgotPasswordForm locale={locale} t={t} />
+      {/* .bind() di sini, bukan di form-nya: lihat komentar di app/login/page.tsx. */}
+      <ForgotPasswordForm action={requestPasswordReset.bind(null, locale)} t={t} />
       <div className="flex items-center gap-1">
         <ThemeToggle />
         <LanguageSwitcher locale={locale} />

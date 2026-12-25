@@ -2,15 +2,21 @@
 
 import { useActionState } from "react";
 import Link from "next/link";
-import { requestPasswordReset } from "../actions";
+import type { RequestResetState } from "../actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import type { Dictionary, Locale } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
 
-export function ForgotPasswordForm({ locale, t }: { locale: Locale; t: Dictionary }) {
-  const [state, formAction, pending] = useActionState(requestPasswordReset.bind(null, locale), undefined);
+export function ForgotPasswordForm({
+  action,
+  t,
+}: {
+  action: (state: RequestResetState, formData: FormData) => Promise<RequestResetState>;
+  t: Dictionary;
+}) {
+  const [state, formAction, pending] = useActionState(action, undefined);
 
   if (state?.sent) {
     return (

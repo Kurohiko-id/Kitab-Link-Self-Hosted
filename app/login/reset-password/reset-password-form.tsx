@@ -2,15 +2,21 @@
 
 import { useActionState } from "react";
 import Link from "next/link";
-import { resetPasswordAction } from "../actions";
+import type { ResetPasswordState } from "../actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import type { Dictionary, Locale } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
 
-export function ResetPasswordForm({ locale, t }: { locale: Locale; t: Dictionary }) {
-  const [state, formAction, pending] = useActionState(resetPasswordAction.bind(null, locale), undefined);
+export function ResetPasswordForm({
+  action,
+  t,
+}: {
+  action: (state: ResetPasswordState, formData: FormData) => Promise<ResetPasswordState>;
+  t: Dictionary;
+}) {
+  const [state, formAction, pending] = useActionState(action, undefined);
 
   return (
     <Card className="w-full max-w-sm">

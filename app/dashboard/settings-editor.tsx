@@ -491,7 +491,7 @@ function SecurityTab({
   locale: Locale;
 }) {
   const [state, formAction, pending] = useActionState<ChangePasswordState, FormData>(
-    changePasswordAction.bind(null, locale),
+    (prev, formData) => changePasswordAction(locale, prev, formData),
     undefined,
   );
 

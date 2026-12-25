@@ -1,15 +1,21 @@
 "use client";
 
 import { useActionState } from "react";
-import { setupFirstAdmin } from "./actions";
+import type { SetupState } from "./actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import type { Dictionary, Locale } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
 
-export function SetupForm({ locale, t }: { locale: Locale; t: Dictionary }) {
-  const [state, formAction, pending] = useActionState(setupFirstAdmin.bind(null, locale), undefined);
+export function SetupForm({
+  action,
+  t,
+}: {
+  action: (state: SetupState, formData: FormData) => Promise<SetupState>;
+  t: Dictionary;
+}) {
+  const [state, formAction, pending] = useActionState(action, undefined);
 
   return (
     <Card className="w-full max-w-sm">

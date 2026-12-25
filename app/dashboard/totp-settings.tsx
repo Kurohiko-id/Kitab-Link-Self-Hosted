@@ -39,11 +39,11 @@ export function TotpSettings({
   const [startError, setStartError] = useState(false);
   const [codesCopied, setCodesCopied] = useState(false);
   const [confirmState, confirmAction, confirmPending] = useActionState<ConfirmTotpState, FormData>(
-    confirmTotpEnrollment.bind(null, locale),
+    (prev, formData) => confirmTotpEnrollment(locale, prev, formData),
     undefined,
   );
   const [disableState, disableAction, disablePending] = useActionState<DisableTotpState, FormData>(
-    disableTotpAction.bind(null, locale),
+    (prev, formData) => disableTotpAction(locale, prev, formData),
     undefined,
   );
   const disableSucceeded = disableState !== undefined && !disableState.error;

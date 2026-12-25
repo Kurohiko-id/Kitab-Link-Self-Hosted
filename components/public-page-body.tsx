@@ -30,6 +30,7 @@ import { FireflyOverlay } from "@/components/firefly-overlay";
 import { ThemeProfileHeader } from "@/components/theme-profile-header";
 import { LiveBadge } from "@/components/live-badge";
 import { FloatingDiscordWidgets } from "@/components/floating-discord-widgets";
+import { unlockPage } from "@/app/[slug]/password-actions";
 import { PasswordForm } from "@/app/[slug]/password-form";
 
 export type PublicPageRow = { id: number; slug: string; profileJson: string; passwordHash: string | null };
@@ -62,7 +63,8 @@ export async function PublicPageBody({
   const pt = getPublicDictionary(visitorLocale);
 
   if (page.passwordHash && !(await hasPageAccess(page.id))) {
-    return <PasswordForm pageId={page.id} redirectTo={redirectTo} locale={visitorLocale} />;
+    // .bind() di sini, bukan di form-nya: lihat komentar di app/login/page.tsx.
+    return <PasswordForm action={unlockPage.bind(null, page.id, redirectTo, visitorLocale)} locale={visitorLocale} />;
   }
 
   recordPageView(page.id, {
