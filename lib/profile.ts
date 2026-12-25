@@ -62,3 +62,9 @@ export function parseProfileData(profileJson: string | null | undefined): Profil
     return DEFAULT_PROFILE;
   }
 }
+
+// CSS custom boleh apa aja, tapi gak boleh bisa nutup tag <style>-nya sendiri (isinya bisa
+// datang dari backup orang lain). "<\/style" di dalam string CSS artinya tetap sama.
+export function escapeStyleTag(css: string): string {
+  return String(css).replace(/<\/(style)/gi, "<\\/$1");
+}

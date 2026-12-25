@@ -10,7 +10,7 @@ import {
   getTextureOverlayVars,
   getTypographyStyle,
 } from "@/lib/theme";
-import { parseProfileData } from "@/lib/profile";
+import { escapeStyleTag, parseProfileData } from "@/lib/profile";
 import { splitIconLinks } from "@/lib/link-render";
 import { recordPageView } from "@/lib/db/analytics";
 import { getReferrerHost, getDeviceType, getCountryFromHeaders } from "@/lib/analytics-capture";
@@ -96,8 +96,8 @@ export async function PublicPageBody({
     >
       {customFontFace ? <style dangerouslySetInnerHTML={{ __html: customFontFace }} /> : null}
       {/* CSS punya page owner sendiri buat page-nya sendiri (diisi dari tab Settings ->
-          Custom CSS), bukan input dari pengunjung -> aman di-inject apa adanya. */}
-      {profile.customCss ? <style dangerouslySetInnerHTML={{ __html: profile.customCss }} /> : null}
+          Custom CSS). escapeStyleTag karena isinya juga bisa datang dari file backup. */}
+      {profile.customCss ? <style dangerouslySetInnerHTML={{ __html: escapeStyleTag(profile.customCss) }} /> : null}
       {isAurora ? (
         <>
           <div

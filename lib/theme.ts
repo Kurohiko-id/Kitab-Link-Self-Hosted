@@ -1761,11 +1761,25 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
 ];
 
+// Bentuk path hasil saveImage/saveFont ("theme-fonts/<nama>.<ext>"). Token bisa datang dari
+// file theme/backup orang lain, dan customFontUrl masuk ke <style> mentah -- selain bentuk ini
+// dibuang (null), termasuk "</style>" dan "../".
+const UPLOAD_PATH = /^[a-z0-9-]+\/[a-z0-9-]+\.[a-z0-9]{1,5}$/i;
+
+function uploadPathOrNull(value: unknown): string | null {
+  return typeof value === "string" && UPLOAD_PATH.test(value) ? value : null;
+}
+
 export function parseThemeTokens(tokensJson: string | null | undefined): ThemeTokens {
   if (!tokensJson) return DEFAULT_THEME;
   try {
     const parsed = JSON.parse(tokensJson);
-    return { ...DEFAULT_THEME, ...parsed };
+    return {
+      ...DEFAULT_THEME,
+      ...parsed,
+      backgroundImage: uploadPathOrNull(parsed?.backgroundImage),
+      customFontUrl: uploadPathOrNull(parsed?.customFontUrl),
+    };
   } catch {
     return DEFAULT_THEME;
   }

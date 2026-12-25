@@ -34,12 +34,17 @@ export async function deleteImage(relativePath: string | null | undefined) {
   if (!relativePath) return;
   try {
     // Nama file ditentukan runtime (upload user), jadi sengaja gak bisa dianalisis statis.
-    await unlink(path.join(/* turbopackIgnore: true */ UPLOAD_ROOT, relativePath));
+    await unlink(resolveUploadPath(relativePath));
   } catch {
-    // File sudah tidak ada / tidak pernah ada — aman diabaikan.
+    // File sudah tidak ada / tidak pernah ada, atau path-nya di luar UPLOAD_ROOT — diabaikan.
   }
 }
 
+// Throw kalau hasilnya keluar dari UPLOAD_ROOT -- path di DB bisa berasal dari file import
+// orang lain ("../kitab-link.db"), jadi dijaga di sini, satu pintu buat baca & hapus.
 export function resolveUploadPath(relativePath: string): string {
-  return path.join(/* turbopackIgnore: true */ UPLOAD_ROOT, relativePath);
+  const root = path.resolve(/* turbopackIgnore: true */ UPLOAD_ROOT);
+  const full = path.join(/* turbopackIgnore: true */ root, relativePath);
+  if (!full.startsWith(root + path.sep)) throw new Error("Path di luar folder upload.");
+  return full;
 }
