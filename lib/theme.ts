@@ -1770,15 +1770,30 @@ function uploadPathOrNull(value: unknown): string | null {
   return typeof value === "string" && UPLOAD_PATH.test(value) ? value : null;
 }
 
+// Warna yang bukan daftar teks (mis. "#fff" polos dari JSON buatan AI) bikin halaman publik DAN tab
+// Theme error 500, jadi gak bisa dibenerin dari dashboard.
+function colorListOrUndefined(value: unknown): string[] | undefined {
+  return Array.isArray(value) && value.length > 0 && value.every((c) => typeof c === "string") ? value : undefined;
+}
+
+const MAX_TOKENS_JSON = 100_000; // theme asli ~1 KB, isinya ikut ketulis ke tiap halaman publik
+
 export function parseThemeTokens(tokensJson: string | null | undefined): ThemeTokens {
-  if (!tokensJson) return DEFAULT_THEME;
+  if (!tokensJson || tokensJson.length > MAX_TOKENS_JSON) return DEFAULT_THEME;
   try {
-    const parsed = JSON.parse(tokensJson);
+    // "constructor" dkk dibuang: nama bawaan objek, lolos sebagai key di tabel gaya (SHADOW_PRESETS[...]).
+    const parsed = JSON.parse(tokensJson, (_key, v) => (typeof v === "string" && v in {} ? undefined : v)) ?? {};
+    const density = Number(parsed.textureDensity);
     return {
       ...DEFAULT_THEME,
       ...parsed,
-      backgroundImage: uploadPathOrNull(parsed?.backgroundImage),
-      customFontUrl: uploadPathOrNull(parsed?.customFontUrl),
+      backgroundColors: colorListOrUndefined(parsed.backgroundColors) ?? DEFAULT_THEME.backgroundColors,
+      backgroundImage: uploadPathOrNull(parsed.backgroundImage),
+      customFontUrl: uploadPathOrNull(parsed.customFontUrl),
+      textureColors: colorListOrUndefined(parsed.textureColors),
+      textureDirection: Object.hasOwn(PARTICLE_DIRECTION_VECTORS, parsed.textureDirection) ? parsed.textureDirection : undefined,
+      // Batas sama dengan form Simpan (lib/theme-form.ts). 1 juta titik = server kehabisan memori.
+      textureDensity: density > 0 ? Math.min(150, density) : undefined,
     };
   } catch {
     return DEFAULT_THEME;

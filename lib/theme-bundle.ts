@@ -114,7 +114,10 @@ export function parseBundle(raw: unknown): ParsedBundle | { error: BundleError }
   if (background === "bad" || font === "bad") return { error: "bad_asset" };
 
   const buttons: ParsedBundle["buttons"] = [];
-  for (const entry of Array.isArray(bundle.imageButtons) ? bundle.imageButtons : []) {
+  const rawButtons = Array.isArray(bundle.imageButtons) ? bundle.imageButtons : [];
+  // Satu aset bisa ditunjuk berkali-kali, dan tiap tunjukan dikonversi ulang.
+  if (rawButtons.length > MAX_BUNDLE_ASSETS) return { error: "too_large" };
+  for (const entry of rawButtons) {
     const label = typeof entry?.label === "string" ? entry.label.trim() : "";
     const image = typeof entry?.asset === "string" ? decoded.get(entry.asset) : undefined;
     if (!label || !image || image.kind !== "image") return { error: "bad_asset" };

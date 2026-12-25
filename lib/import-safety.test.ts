@@ -22,6 +22,30 @@ test("parseThemeTokens membuang path yang bukan hasil upload", async () => {
   assert.ok(getCustomFontFaceCSS(ok)?.includes(font));
 });
 
+test("parseThemeTokens: nilai salah tipe atau raksasa jatuh ke default", async () => {
+  const { parseThemeTokens, getTextureOverlayVars, DEFAULT_THEME } = await import("./theme");
+  const parse = (t: unknown) => parseThemeTokens(JSON.stringify(t));
+  for (const bad of [null, "#fff", 5, {}, [], [null], { length: 3 }]) {
+    assert.deepEqual(parse({ backgroundColors: bad }).backgroundColors, DEFAULT_THEME.backgroundColors);
+    assert.equal(parse({ textureColors: bad }).textureColors, undefined);
+  }
+  assert.doesNotThrow(() => getTextureOverlayVars(parse({ textureType: "particle", textureDirection: "zzz" })));
+  assert.equal(parse({ buttonShadow: "constructor" }).buttonShadow, DEFAULT_THEME.buttonShadow);
+  assert.equal(parse({ textureDensity: 1e9 }).textureDensity, 150);
+  assert.equal(parse({ textureDensity: -5 }).textureDensity, undefined);
+  assert.equal(parse({ backgroundColors: Array(50_000).fill("#fff") }), DEFAULT_THEME);
+
+  const ok = { backgroundColors: ["#111", "#222"], textureColors: ["#333"], textureDirection: "down", textureDensity: 100, fontSize: "18px" };
+  assert.deepEqual(parse(ok), { ...DEFAULT_THEME, ...ok });
+});
+
+test("parseBundle: satu gambar ditunjuk ribuan kali ditolak", async () => {
+  const { parseBundle, MAX_BUNDLE_ASSETS } = await import("./theme-bundle");
+  const imageButtons = Array(MAX_BUNDLE_ASSETS + 1).fill({ label: "x", asset: "a" });
+  const assets = { a: { kind: "image", ext: "webp", b64: "AAAA" } };
+  assert.deepEqual(parseBundle({ kitablink_theme: 2, tokens: {}, imageButtons, assets }), { error: "too_large" });
+});
+
 test("escapeStyleTag: gak bisa nutup <style>, CSS biasa utuh", async () => {
   const { escapeStyleTag } = await import("./profile");
   assert.ok(!/<\/style/i.test(escapeStyleTag("a{}</STYLE ><script>1</script>")));
