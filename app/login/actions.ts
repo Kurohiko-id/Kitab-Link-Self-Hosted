@@ -24,20 +24,22 @@ export async function login(locale: Locale, _prevState: LoginState, formData: Fo
     return { error: t.login.usernameRequiredError };
   }
 
-  // Key di-namespace "login:" + username -- username jumlahnya kebatas sama akun yang beneran
-  // ada (single-user app ini paling cuma segelintir), bukan input attacker bebas kayak IP.
+  const [user] = await db.select().from(users).where(eq(users.username, username)).limit(1);
+
+  // Username ngarang tetep ikut dihitung & dikunci -- kalau cuma yang beneran ada, pesan
+  // "terlalu banyak percobaan" malah ngebocorin username mana yang valid.
   const rlKey = `login:${username}`;
   if (isLockedOut(rlKey)) {
     return { error: t.login.tooManyAttemptsError };
   }
+  // Dicatat SEBELUM verifikasi, dihapus kalau sukses -- lihat unlockPage di
+  // app/[slug]/password-actions.ts (request barengan gak boleh lolos dari hitungan).
+  recordFailedAttempt(rlKey, Boolean(user));
 
-  const [user] = await db.select().from(users).where(eq(users.username, username)).limit(1);
   if (!user) {
-    recordFailedAttempt(rlKey);
     return { error: t.login.invalidCredentialsError };
   }
   if (!(await verifyPassword(user.passwordHash, password))) {
-    recordFailedAttempt(rlKey);
     return { error: t.login.invalidCredentialsError };
   }
   clearAttempts(rlKey);
@@ -72,6 +74,7 @@ export async function verifyTotpLoginAction(
   if (isLockedOut(rlKey)) {
     return { error: t.login.tooManyAttemptsError };
   }
+  recordFailedAttempt(rlKey); // sebelum await apa pun, alasannya sama kayak di login()
 
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user || !user.totpEnabled || !user.totpSecret) {
@@ -101,7 +104,6 @@ export async function verifyTotpLoginAction(
   }
 
   if (!ok) {
-    recordFailedAttempt(rlKey);
     return { error: t.login.totpInvalidError };
   }
 
@@ -128,12 +130,13 @@ export async function requestPasswordReset(
   const username = String(formData.get("username") ?? "").trim().toLowerCase();
   if (!username) return { sent: true };
 
+  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.username, username)).limit(1);
+  if (!user) return { sent: true };
+
   const rlKey = `reset-request:${username}`;
   if (isLockedOut(rlKey)) return { sent: true };
   recordFailedAttempt(rlKey); // rate-limit generic -- cegah spam generate token/log, bukan soal salah/benar
-
-  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.username, username)).limit(1);
-  if (user) generateResetToken(username);
+  generateResetToken(username);
 
   return { sent: true };
 }

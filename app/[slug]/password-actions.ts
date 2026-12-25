@@ -27,16 +27,24 @@ export async function unlockPage(
   formData: FormData,
 ): Promise<UnlockState> {
   const pt = getPublicDictionary(locale);
+  // Argumen server action datang mentah dari client, tipe TypeScript gak dijamin. Tanpa cek
+  // ini "01"/"1.0" lolos: SQLite nyamain semuanya ke id 1, tapi key rate limit-nya beda-beda.
+  if (!Number.isInteger(pageId)) return { error: pt.wrongPasswordError };
+  const [page] = await db.select().from(pages).where(eq(pages.id, pageId)).limit(1);
+  if (!page) return { error: pt.wrongPasswordError };
+
   const rlKey = `page:${pageId}`;
   if (isLockedOut(rlKey)) {
     return { error: pt.tooManyAttemptsError };
   }
+  // Dicatat SEBELUM verifikasi (dihapus kalau sukses) -- argon2 itu async, jadi kalau dicatat
+  // sesudahnya, banyak request barengan lolos semua sebelum hitungannya sempat naik.
+  recordFailedAttempt(rlKey);
 
   const password = String(formData.get("password") ?? "");
 
-  const [page] = await db.select().from(pages).where(eq(pages.id, pageId)).limit(1);
   let matched = false;
-  if (page?.passwordHash) {
+  if (page.passwordHash) {
     matched = await verifyPassword(page.passwordHash, password);
   }
 
@@ -56,7 +64,6 @@ export async function unlockPage(
   }
 
   if (!matched) {
-    recordFailedAttempt(rlKey);
     return { error: pt.wrongPasswordError };
   }
 
