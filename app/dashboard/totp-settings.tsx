@@ -223,6 +223,12 @@ export function TotpSettings({
             className="max-w-32"
           />
         </div>
+        {/* Re-auth password wajib di sini juga, bukan cuma pas disable/regenerate --
+            biar session yang kecolong sesaat gak bisa daftarin/ganti authenticator 2FA. */}
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="enrollTotpPassword">{t.settings.currentPasswordLabel}</Label>
+          <Input id="enrollTotpPassword" name="password" type="password" required autoComplete="current-password" className="max-w-xs" />
+        </div>
         {confirmState?.error ? <p className="text-sm text-destructive">{confirmState.error}</p> : null}
         <div className="flex gap-2">
           <Button type="submit" disabled={confirmPending}>

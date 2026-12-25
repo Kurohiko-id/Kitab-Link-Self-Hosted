@@ -38,9 +38,18 @@ export async function confirmTotpEnrollment(
 ): Promise<ConfirmTotpState> {
   const t = getDictionary(locale);
   const session = await requireSession();
+  const [user] = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
+  const password = String(formData.get("password") ?? "");
+  // Wajib password, bukan cuma session + kode TOTP. Tanpa ini, session yang kecolong
+  // sesaat (browser gak di-lock, XSS ringan) bisa daftarin/GANTI authenticator 2FA orang lain --
+  // penyerang tinggal mulai enroll pakai secret-nya sendiri, jadi kodenya pasti valid. Password
+  // jadi gerbang sebenernya. Sama pola kayak disableTotpAction & regenerateBackupCodesAction.
+  if (!user || !(await verifyPassword(user.passwordHash, password))) {
+    return { error: t.settings.currentPasswordWrong };
+  }
+
   const secret = await getPendingTotpSecret(session.userId);
   const code = String(formData.get("code") ?? "");
-
   if (!secret || !(await verifyTotpCode(secret, code))) {
     return { error: t.settings.totpInvalidCodeError };
   }
