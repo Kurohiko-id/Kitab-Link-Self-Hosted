@@ -27,3 +27,13 @@ test("stripLink mempertahankan styleOverride; restoreLinkRow menyanitasi & backu
   const old = restoreLinkRow({ title: "t", url: "u" } as never) as Record<string, unknown>;
   assert.equal(old.styleOverrideJson, null);
 });
+
+test("restoreLinkRow: pilihan yang gak dikenal dibuang (jadi default kolom), yang valid utuh", () => {
+  const columns = ["linkType", "displayStyle", "imageShadow", "iconPosition"];
+  for (const bad of ["constructor", "__proto__", "zzz", "", null, 5, {}]) {
+    const row = restoreLinkRow({ title: "t", url: "u", ...Object.fromEntries(columns.map((c) => [c, bad])) } as never);
+    for (const c of columns) assert.equal(c in row, false, `${c}=${String(bad)}`);
+  }
+  const ok = { title: "t", url: "u", linkType: "copy", displayStyle: "image", imageShadow: "lg", iconPosition: "bottom" };
+  assert.deepEqual(restoreLinkRow(ok as never), { ...ok, styleOverrideJson: null });
+});

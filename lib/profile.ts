@@ -54,10 +54,16 @@ export const DEFAULT_PROFILE: ProfileData = {
   watermarkEnabled: true,
 };
 
+// Isinya bisa datang dari file backup orang lain: nilai salah tipe (objek di tempat teks) bikin
+// React gagal render, termasuk tab dashboard buat benerinnya. Jadi balik ke default per field.
 export function parseProfileData(profileJson: string | null | undefined): ProfileData {
   if (!profileJson) return DEFAULT_PROFILE;
   try {
-    return { ...DEFAULT_PROFILE, ...JSON.parse(profileJson) };
+    const parsed = JSON.parse(profileJson) ?? {};
+    const valid = Object.entries(DEFAULT_PROFILE)
+      .filter(([key, fallback]) => typeof parsed[key] === typeof (fallback ?? "")) // default null = path file
+      .map(([key]) => [key, parsed[key]]);
+    return { ...DEFAULT_PROFILE, ...Object.fromEntries(valid) };
   } catch {
     return DEFAULT_PROFILE;
   }

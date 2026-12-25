@@ -46,6 +46,19 @@ test("parseBundle: satu gambar ditunjuk ribuan kali ditolak", async () => {
   assert.deepEqual(parseBundle({ kitablink_theme: 2, tokens: {}, imageButtons, assets }), { error: "too_large" });
 });
 
+test("parseProfileData: field salah tipe jatuh ke default, yang benar utuh", async () => {
+  const { parseProfileData, DEFAULT_PROFILE } = await import("./profile");
+  for (const key of Object.keys(DEFAULT_PROFILE)) {
+    for (const bad of [null, 5, {}, ["x", { y: 1 }], { length: 3 }]) {
+      assert.deepEqual(parseProfileData(JSON.stringify({ [key]: bad })), DEFAULT_PROFILE, key);
+    }
+  }
+  for (const bad of ["null", "5", "[]", '"x"', "{rusak"]) assert.deepEqual(parseProfileData(bad), DEFAULT_PROFILE);
+
+  const ok = { bio: "halo", avatarPath: "a.webp", noIndex: true, watermarkEnabled: false };
+  assert.deepEqual(parseProfileData(JSON.stringify(ok)), { ...DEFAULT_PROFILE, ...ok });
+});
+
 test("escapeStyleTag: gak bisa nutup <style>, CSS biasa utuh", async () => {
   const { escapeStyleTag } = await import("./profile");
   assert.ok(!/<\/style/i.test(escapeStyleTag("a{}</STYLE ><script>1</script>")));

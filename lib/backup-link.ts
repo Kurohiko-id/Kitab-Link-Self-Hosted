@@ -1,4 +1,5 @@
 import type { BoardLink } from "@/lib/db/board";
+import { links } from "@/lib/db/schema";
 import { serializeLinkOverride } from "@/lib/link-style";
 
 // imageButtonId SENGAJA dibuang juga: id itu cuma valid di library user/instance asalnya,
@@ -17,8 +18,12 @@ export function stripLink(link: BoardLink): BackupLink {
 
 // Baris siap insert dari BackupLink: styleOverride (objek) diganti kolom JSON tersanitasi.
 // Backup lama (sebelum fitur ini) gak punya field-nya -> undefined -> null. Nilai dari file
-// orang lain TIDAK dipercaya: selalu lewat sanitizeLinkOverride.
+// orang lain TIDAK dipercaya: selalu lewat sanitizeLinkOverride. Kolom pilihan juga dicek di sini
+// (SQLite gak ngecek): "constructor" sebagai linkType bikin halaman publik & tab Links error.
 export function restoreLinkRow(link: BackupLink): Omit<BackupLink, "styleOverride"> & { styleOverrideJson: string | null } {
   const { styleOverride, ...rest } = link;
+  for (const key of ["linkType", "displayStyle", "imageShadow", "iconPosition"] as const) {
+    if (!links[key].enumValues.some((value) => value === rest[key])) delete (rest as Partial<BackupLink>)[key]; // -> default kolom
+  }
   return { ...rest, styleOverrideJson: serializeLinkOverride(styleOverride) };
 }
