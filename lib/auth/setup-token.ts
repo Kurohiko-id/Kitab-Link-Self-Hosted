@@ -9,14 +9,18 @@ import crypto from "node:crypto";
 // lagi buat liat yang baru). Dicetak ke stdout (bukan file) biar kebaca lewat `docker logs`/
 // `podman logs`/dashboard log viewer Portainer-Coolify-NAS, semua nangkep stdout container
 // yang sama tanpa kerjaan tambahan.
-let token: string | null = null;
+//
+// Di globalThis, BUKAN variabel modul: di build production, instrumentation.ts (yang nyetak token
+// pas server nyala) dan server action /setup (yang ngecek) punya salinan modul ini sendiri-
+// sendiri. Kalau variabel modul, token di log gak pernah cocok & percobaan pertama selalu ditolak.
+const store = globalThis as typeof globalThis & { kitabSetupToken?: string };
 
 export function getSetupToken(): string {
-  if (!token) {
-    token = crypto.randomBytes(16).toString("hex");
-    console.log(`[kitab-link] Setup token (masukin di halaman /setup buat bikin akun admin pertama): ${token}`);
+  if (!store.kitabSetupToken) {
+    store.kitabSetupToken = crypto.randomBytes(16).toString("hex");
+    console.log(`[kitab-link] Setup token (masukin di halaman /setup buat bikin akun admin pertama): ${store.kitabSetupToken}`);
   }
-  return token;
+  return store.kitabSetupToken;
 }
 
 export function verifySetupToken(submitted: string): boolean {
