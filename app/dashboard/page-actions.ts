@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { pages, users } from "@/lib/db/schema";
@@ -65,7 +65,12 @@ export async function setPagePassword(pageId: number, formData: FormData) {
   const password = String(formData.get("password") ?? "");
 
   const passwordHash = password ? await hashPassword(password) : null;
-  await db.update(pages).set({ passwordHash }).where(eq(pages.id, pageId));
+  // Ganti/hapus password page naikin accessVersion -> cookie kitab_page_<id> lama ditolak
+  // hasPageAccess. Tanpa ini password diganti tapi pengunjung lama tetep masuk 30 hari.
+  await db
+    .update(pages)
+    .set({ passwordHash, accessVersion: sql`${pages.accessVersion} + 1` })
+    .where(eq(pages.id, pageId));
 
   revalidatePath("/dashboard");
 }

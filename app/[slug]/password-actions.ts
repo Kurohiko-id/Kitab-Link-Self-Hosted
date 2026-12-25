@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -44,6 +44,9 @@ export async function unlockPage(
   const password = String(formData.get("password") ?? "");
 
   let matched = false;
+  // Kalau akses dikasih lewat kode sementara, cookie-nya gak boleh hidup lebih lama dari
+  // kode itu -- null = lewat password utama (cookie dapet TTL penuh 30 hari).
+  let codeExpiresAt: Date | null = null;
   if (page.passwordHash) {
     matched = await verifyPassword(page.passwordHash, password);
   }
@@ -58,6 +61,7 @@ export async function unlockPage(
     for (const code of activeCodes) {
       if (await verifyPassword(code.codeHash, password)) {
         matched = true;
+        codeExpiresAt = code.expiresAt;
         break;
       }
     }
@@ -68,7 +72,7 @@ export async function unlockPage(
   }
 
   clearAttempts(rlKey);
-  await grantPageAccess(pageId);
+  await grantPageAccess(pageId, page.accessVersion, codeExpiresAt?.getTime());
   redirect(redirectTo);
 }
 
@@ -100,5 +104,9 @@ export async function createTempAccessAction(locale: Locale, pageId: number, cod
 export async function revokeTempAccessAction(pageId: number, codeId: number) {
   await requireOwnedPage(pageId);
   await db.delete(pageAccessCodes).where(and(eq(pageAccessCodes.id, codeId), eq(pageAccessCodes.pageId, pageId)));
+  // Hapus kode aja gak cukup -- visitor yang udah unlock pakai kode itu masih pegang
+  // cookie kitab_page_<id> yang sah sampai TTL habis. Naikin accessVersion = kill switch:
+  // semua cookie page ini mati (kasar, tapi revoke emang niatnya ngusir; yang sah unlock ulang).
+  await db.update(pages).set({ accessVersion: sql`${pages.accessVersion} + 1` }).where(eq(pages.id, pageId));
   revalidatePath("/dashboard");
 }

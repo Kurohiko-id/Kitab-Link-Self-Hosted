@@ -47,6 +47,6 @@ export async function setupFirstAdmin(locale: Locale, _prevState: SetupState, fo
   const [user] = await db.insert(users).values({ username, passwordHash }).returning();
 
   await getOrCreateDefaultPage(user.id);
-  await createSession(user.id);
+  await createSession(user.id, user.sessionVersion);
   redirect("/dashboard");
 }

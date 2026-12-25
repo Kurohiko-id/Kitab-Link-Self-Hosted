@@ -1,11 +1,12 @@
 "use server";
 
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { pages, users } from "@/lib/db/schema";
 import { requireOwnedPage } from "@/lib/db/pages";
 import { requireSession } from "@/lib/auth/require-session";
+import { createSession } from "@/lib/auth/session";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { parseProfileData } from "@/lib/profile";
 import { getDictionary, type Locale } from "@/lib/i18n";
@@ -156,7 +157,19 @@ export async function changePasswordAction(
   }
 
   const passwordHash = await hashPassword(newPassword);
-  await db.update(users).set({ passwordHash }).where(eq(users.id, session.userId));
+  // Naikin sessionVersion -> semua session cookie lama (device lain, sesi yang kecolong) langsung
+  // mati. Lalu re-issue session buat user INI biar dia gak ikut kelempar logout abis ganti password
+  // sendiri. Syarat versi di WHERE: kalau password keburu diganti request lain sejak dicek di atas,
+  // yang masih pakai password lama gak boleh nimpa.
+  const [updated] = await db
+    .update(users)
+    .set({ passwordHash, sessionVersion: sql`${users.sessionVersion} + 1` })
+    .where(and(eq(users.id, user.id), eq(users.sessionVersion, user.sessionVersion)))
+    .returning({ sessionVersion: users.sessionVersion });
+  if (!updated) {
+    return { error: t.settings.currentPasswordWrong };
+  }
+  await createSession(user.id, updated.sessionVersion);
   return { success: true };
 }
 

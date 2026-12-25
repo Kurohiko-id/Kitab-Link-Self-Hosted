@@ -15,6 +15,10 @@ export const users = sqliteTable("users", {
   // Ini identitas si operator dashboard-nya sendiri, bukan konten halaman publik.
   avatarPath: text("avatar_path"),
   passwordHash: text("password_hash").notNull(),
+  // Dinaikin tiap ganti/reset password -> semua session cookie lama (yang bawa versi
+  // lebih kecil) langsung ditolak getSession. Tanpa ini session stateless gak bisa dicabut:
+  // password diganti, cookie lama tetep sah sampai TTL habis.
+  sessionVersion: integer("session_version").notNull().default(0),
   // Page yang dipilih buat nampil di domain root ("/", tanpa slug di URL) -- null berarti
   // "/" tetep redirect ke /dashboard kayak biasa (lihat app/page.tsx).
   primaryPageId: integer("primary_page_id").references((): AnySQLiteColumn => pages.id, { onDelete: "set null" }),
@@ -79,6 +83,11 @@ export const pages = sqliteTable("pages", {
     .notNull()
     .default(false),
   passwordHash: text("password_hash"),
+  // Dinaikin tiap password page diganti atau kode akses sementara dicabut
+  // -> semua cookie kitab_page_<id> lama ditolak hasPageAccess. Pencabutan kode = kill switch
+  // kasar (semua pengunjung page kelempar, tinggal masuk ulang pakai password) -- ponytail:
+  // sengaja gak per-cookie, revoke itu jarang & sensitif, invalidasi borongan jauh lebih simpel.
+  accessVersion: integer("access_version").notNull().default(0),
   profileJson: text("profile_json").notNull().default("{}"),
   themeId: integer("theme_id").references((): AnySQLiteColumn => themes.id, { onDelete: "set null" }),
   createdAt: integer("created_at", { mode: "timestamp" })

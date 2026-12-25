@@ -1,12 +1,12 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { createSession, destroySession } from "@/lib/auth/session";
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
-import { grantPending2fa, getPending2faUserId, clearPending2fa } from "@/lib/auth/pending-2fa";
+import { grantPending2fa, getPending2fa, clearPending2fa } from "@/lib/auth/pending-2fa";
 import { decryptTotpSecret } from "@/lib/auth/totp-crypto";
 import { verifyTotpCode, consumeBackupCode } from "@/lib/auth/totp";
 import { isLockedOut, recordFailedAttempt, clearAttempts } from "@/lib/auth/unlock-rate-limit";
@@ -47,11 +47,11 @@ export async function login(locale: Locale, _prevState: LoginState, formData: Fo
   if (user.totpEnabled) {
     // Password cocok tapi belum lolos 2FA -- session PENUH belum kebentuk, cuma state
     // sementara (5 menit) buat lanjut ke step kode TOTP (lihat verifyTotpLoginAction).
-    await grantPending2fa(user.id);
+    await grantPending2fa(user.id, user.sessionVersion);
     return { needsTotp: true };
   }
 
-  await createSession(user.id);
+  await createSession(user.id, user.sessionVersion);
   redirect("/dashboard");
 }
 
@@ -63,10 +63,11 @@ export async function verifyTotpLoginAction(
   formData: FormData,
 ): Promise<TotpLoginState> {
   const t = getDictionary(locale);
-  const userId = await getPending2faUserId();
-  if (!userId) {
+  const pending = await getPending2fa();
+  if (!pending) {
     return { error: t.login.totpExpiredError };
   }
+  const { userId, sessionVersion } = pending;
 
   // Key di-namespace "totp:" + userId -- userId numerik terbatas (cuma akun yang beneran
   // ada di DB), aman dari pertumbuhan Map tak terbatas.
@@ -77,7 +78,8 @@ export async function verifyTotpLoginAction(
   recordFailedAttempt(rlKey); // sebelum await apa pun, alasannya sama kayak di login()
 
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-  if (!user || !user.totpEnabled || !user.totpSecret) {
+  // Versi beda = password udah diganti sejak langkah pertama, jadi harus login ulang.
+  if (!user || user.sessionVersion !== sessionVersion || !user.totpEnabled || !user.totpSecret) {
     return { error: t.login.totpExpiredError };
   }
 
@@ -109,7 +111,7 @@ export async function verifyTotpLoginAction(
 
   clearAttempts(rlKey);
   await clearPending2fa();
-  await createSession(userId);
+  await createSession(userId, sessionVersion);
   redirect("/dashboard");
 }
 
@@ -172,7 +174,12 @@ export async function resetPasswordAction(
   }
 
   const passwordHash = await hashPassword(password);
-  await db.update(users).set({ passwordHash }).where(eq(users.id, user.id));
+  // Reset password WAJIB mematikan semua session lama -- justru di sinilah akunnya lagi
+  // dipulihkan (mungkin karena kebobol). Naikin sessionVersion -> cookie lama ditolak getSession.
+  await db
+    .update(users)
+    .set({ passwordHash, sessionVersion: sql`${users.sessionVersion} + 1` })
+    .where(eq(users.id, user.id));
   consumeResetToken(username);
 
   redirect("/login");
