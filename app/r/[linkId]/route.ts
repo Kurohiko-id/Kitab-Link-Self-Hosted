@@ -64,5 +64,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ link
   // server bisa balik ke HOSTNAME/PORT container sendiri (0.0.0.0:3000) alih-alih domain
   // asli, sama kayak bug yang udah diperbaiki di app/dashboard/preview/[token]/route.ts.
   const base = await getBaseUrl();
-  return NextResponse.redirect(new URL(href, base), { status: 302 });
+  // url link bisa kosong/ngaco (mis. dari file backup yang di-import) -> new URL throw.
+  // Jangan sampai 500; tolak dengan 404 aja (link itu emang gak bisa diklik).
+  let target: URL;
+  try {
+    target = new URL(href, base);
+  } catch {
+    return new NextResponse("Not found", { status: 404 });
+  }
+  return NextResponse.redirect(target, { status: 302 });
 }

@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { linkGroups, links, pages, themes } from "@/lib/db/schema";
 import { requireOwnedPage } from "@/lib/db/pages";
 import { getBoardData } from "@/lib/db/board";
-import { restoreLinkRow, stripLink, type BackupLink } from "@/lib/backup-link";
+import { restoreLinkRow, stripLink, isValidBackupLinks, type BackupLink } from "@/lib/backup-link";
 import { getThemeForPage, uniqueThemeName } from "@/lib/db/theme";
 import { parseThemeTokens, type ThemeTokens } from "@/lib/theme";
 import { parseProfileData, DEFAULT_PROFILE, type ProfileData } from "@/lib/profile";
@@ -67,8 +67,16 @@ export async function importPageDataAction(
   } catch {
     return { error: "File backup gak valid (bukan JSON)." };
   }
-  if (backup.version !== BACKUP_VERSION) {
+  // `?.` karena isi file bisa JSON sah yang bukan objek (mis. `null`).
+  if (backup?.version !== BACKUP_VERSION) {
     return { error: "Format backup gak dikenali atau versinya gak cocok." };
+  }
+
+  // Validasi bentuk DULU, sebelum APA PUN ditulis -- file ngaco (title/url bukan string,
+  // ungrouped/groups bukan array) gak boleh sempet nimpa theme/profile atau menghapus link lama
+  // lalu gagal insert (= data loss). Lihat lib/backup-link.ts isValidBackupLinks.
+  if (scope.links && backup.links && !isValidBackupLinks(backup.links)) {
+    return { error: "Data link di file backup gak valid (bentuknya gak sesuai)." };
   }
 
   const importedParts: string[] = [];
@@ -104,23 +112,34 @@ export async function importPageDataAction(
   }
 
   if (scope.links && backup.links) {
+    const { ungrouped, groups } = backup.links;
+
     // Restore = ganti total links & groups yang ada sekarang -- ini disengaja (semantik
     // "restore dari backup"), makanya UI-nya kasih peringatan destruktif sebelum submit.
-    await db.delete(links).where(eq(links.pageId, pageId));
-    await db.delete(linkGroups).where(eq(linkGroups.pageId, pageId));
+    // Delete + semua insert dibungkus SATU transaksi (sync, better-sqlite3): kalau ada insert
+    // yang gagal di tengah, delete-nya ikut rollback -> link lama gak hilang percuma.
+    db.transaction((tx) => {
+      tx.delete(links).where(eq(links.pageId, pageId)).run();
+      tx.delete(linkGroups).where(eq(linkGroups.pageId, pageId)).run();
 
-    for (const [index, link] of backup.links.ungrouped.entries()) {
-      await db.insert(links).values({ ...restoreLinkRow(link), pageId, groupId: null, thumbnailPath: null, imageButtonId: null, orderIndex: index });
-    }
-    for (const [groupIndex, group] of backup.links.groups.entries()) {
-      const [createdGroup] = await db
-        .insert(linkGroups)
-        .values({ pageId, name: group.name, isVisible: group.isVisible, orderIndex: groupIndex })
-        .returning();
-      for (const [linkIndex, link] of group.links.entries()) {
-        await db.insert(links).values({ ...restoreLinkRow(link), pageId, groupId: createdGroup.id, thumbnailPath: null, imageButtonId: null, orderIndex: linkIndex });
-      }
-    }
+      ungrouped.forEach((link, index) => {
+        tx.insert(links)
+          .values({ ...restoreLinkRow(link), pageId, groupId: null, thumbnailPath: null, imageButtonId: null, orderIndex: index })
+          .run();
+      });
+      groups.forEach((group, groupIndex) => {
+        const createdGroup = tx
+          .insert(linkGroups)
+          .values({ pageId, name: group.name, isVisible: group.isVisible, orderIndex: groupIndex })
+          .returning({ id: linkGroups.id })
+          .get();
+        group.links.forEach((link, linkIndex) => {
+          tx.insert(links)
+            .values({ ...restoreLinkRow(link), pageId, groupId: createdGroup.id, thumbnailPath: null, imageButtonId: null, orderIndex: linkIndex })
+            .run();
+        });
+      });
+    });
     importedParts.push("links");
   }
 
