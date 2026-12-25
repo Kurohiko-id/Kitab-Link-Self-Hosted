@@ -1,4 +1,9 @@
+import { fetchCapped } from "@/lib/fetch-capped";
+
 const FETCH_TIMEOUT_MS = 10_000;
+// channelUrl boleh host mana pun dan ini jalan di cron tiap 2 menit, jadi ukurannya
+// dibatasi. Halaman /live YouTube yang asli ~1-2 MB.
+const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
@@ -223,14 +228,14 @@ export async function checkYoutubeLive(channelUrl: string, apiKey?: string | nul
   try {
     if (apiKey) return await checkYoutubeLiveViaApi(channelUrl, apiKey);
 
-    const res = await fetch(toLiveUrl(channelUrl), {
-      redirect: "follow",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    const { res, buffer } = await fetchCapped(toLiveUrl(channelUrl), {
+      maxBytes: MAX_PAGE_BYTES,
+      timeoutMs: FETCH_TIMEOUT_MS,
       headers: { "User-Agent": BROWSER_USER_AGENT },
     });
     if (!res.ok) return null;
 
-    const html = await res.text();
+    const html = buffer.toString("utf8");
     const { verdict, videoId } = judgeLiveStatus(html);
     if (verdict === "unknown") return null;
     if (verdict === "offline") return { isLive: false, videoUrl: null };

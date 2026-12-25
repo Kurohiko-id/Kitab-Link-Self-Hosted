@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { checkYoutubeLive, validateYoutubeApiKey } from "./youtube-live";
 
 function mockFetch(html: string, ok = true) {
-  mock.method(globalThis, "fetch", async () => ({ ok, text: async () => html }));
+  mock.method(globalThis, "fetch", async () => new Response(html, { status: ok ? 200 : 500 }));
 }
 
 function playerResponseHtml(obj: unknown): string {

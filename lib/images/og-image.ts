@@ -1,4 +1,5 @@
 import { assertSafeUrl } from "@/lib/safe-url";
+import { fetchCapped } from "@/lib/fetch-capped";
 import { extractYoutubeId } from "@/lib/link-render";
 
 const OG_IMAGE_PATTERNS = [
@@ -7,14 +8,17 @@ const OG_IMAGE_PATTERNS = [
 ];
 
 const FETCH_TIMEOUT_MS = 5000;
+// Situs yang di-link = pihak luar, ukurannya wajib dibatasi (lihat lib/fetch-capped.ts).
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 
 async function fetchImageBuffer(imageUrl: string): Promise<Buffer | null> {
   try {
     await assertSafeUrl(imageUrl);
-    const res = await fetch(imageUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const { res, buffer } = await fetchCapped(imageUrl, { maxBytes: MAX_IMAGE_BYTES, timeoutMs: FETCH_TIMEOUT_MS });
     if (!res.ok) return null;
     if (!(res.headers.get("content-type") ?? "").startsWith("image/")) return null;
-    return Buffer.from(await res.arrayBuffer());
+    return buffer;
   } catch {
     return null;
   }
@@ -46,8 +50,9 @@ export async function fetchOgImageBuffer(pageUrl: string): Promise<Buffer | null
 
   try {
     await assertSafeUrl(pageUrl);
-    const pageRes = await fetch(pageUrl, {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    const { res: pageRes, buffer } = await fetchCapped(pageUrl, {
+      maxBytes: MAX_PAGE_BYTES,
+      timeoutMs: FETCH_TIMEOUT_MS,
       headers: {
         // Header selengkap mungkin (bukan cuma User-Agent) -- beberapa situs nge-serve
         // halaman stripped-down (tanpa meta tag) buat request yang keliatan "bukan browser
@@ -61,7 +66,7 @@ export async function fetchOgImageBuffer(pageUrl: string): Promise<Buffer | null
     if (!pageRes.ok) return null;
     if (!(pageRes.headers.get("content-type") ?? "").includes("text/html")) return null;
 
-    const html = await pageRes.text();
+    const html = buffer.toString("utf8");
     const match = OG_IMAGE_PATTERNS.map((pattern) => pattern.exec(html)).find(Boolean);
     if (!match) return null;
 

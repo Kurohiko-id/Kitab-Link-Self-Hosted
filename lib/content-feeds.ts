@@ -1,6 +1,7 @@
 import Parser from "rss-parser";
 import { eq } from "drizzle-orm";
 import { assertSafeUrl } from "@/lib/safe-url";
+import { fetchCapped } from "@/lib/fetch-capped";
 import { db } from "@/lib/db";
 import { contentFeeds, links } from "@/lib/db/schema";
 import { processImage } from "@/lib/images/process-image";
@@ -10,6 +11,44 @@ import { logActivity } from "@/lib/db/activity-log";
 // Batasi berapa item baru yang dibikinin link sekaligus per cek -- feed yang lama gak
 // pernah dicek (atau ganti total isinya) gak boleh nge-flood puluhan link sekaligus.
 const MAX_NEW_ITEMS_PER_RUN = 5;
+
+// Penerbit feed yang kita langganin = pihak luar. parser.parseURL bawaan gak batasin ukuran
+// dan timeout-nya gak nutup socket (lihat lib/fetch-capped.ts) -> feed tak berujung bisa
+// bikin proses Node (cron tiap 15 menit) OOM. Unduh sendiri dengan batas, baru parseString.
+const FEED_FETCH_TIMEOUT_MS = 8000;
+const MAX_FEED_BYTES = 5 * 1024 * 1024; // 5 MB cukup buat feed terbesar yang wajar
+const MAX_THUMBNAIL_BYTES = 10 * 1024 * 1024; // gambar di-resize ke 800px setelahnya
+
+// Sama kayak yang dikirim parser.parseURL: ada server yang nolak (406) kalau Accept-nya gak nyebut RSS.
+const FEED_HEADERS = {
+  "User-Agent": "rss-parser",
+  Accept: "application/rss+xml, application/xml, text/xml, */*",
+};
+
+// BOM menang atas charset di Content-Type. Charset kosong atau gak dikenal -> UTF-8.
+function decodeFeed(buffer: Buffer, contentType: string | null): string {
+  let charset = /charset\s*=\s*["']?([^"';\s]+)/i.exec(contentType ?? "")?.[1] ?? "utf-8";
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) charset = "utf-16le";
+  else if (buffer[0] === 0xfe && buffer[1] === 0xff) charset = "utf-16be";
+  else if (buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) charset = "utf-8";
+  try {
+    return new TextDecoder(charset.replace(/^utf(8|16)/i, "utf-$1")).decode(buffer);
+  } catch {
+    return new TextDecoder().decode(buffer);
+  }
+}
+
+// Ambil XML feed dengan batas ukuran, lalu parse string-nya (BUKAN parser.parseURL).
+async function fetchAndParseFeed(feedUrl: string) {
+  await assertSafeUrl(feedUrl);
+  const { res, buffer } = await fetchCapped(feedUrl, {
+    maxBytes: MAX_FEED_BYTES,
+    timeoutMs: FEED_FETCH_TIMEOUT_MS,
+    headers: FEED_HEADERS,
+  });
+  if (!res.ok) throw new Error(`Feed fetch gagal: HTTP ${res.status}`);
+  return parser.parseString(decodeFeed(buffer, res.headers.get("content-type")));
+}
 
 type FeedItem = Parser.Item & {
   // Custom fields buat YouTube Atom (media:group->media:thumbnail) dan RSS generik
@@ -58,10 +97,9 @@ const MAX_THUMBNAIL_WIDTH = 800;
 async function tryFetchThumbnail(url: string): Promise<string | null> {
   try {
     await assertSafeUrl(url);
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const { res, buffer } = await fetchCapped(url, { maxBytes: MAX_THUMBNAIL_BYTES, timeoutMs: 8000 });
     if (!res.ok) return null;
     if (!(res.headers.get("content-type") ?? "").startsWith("image/")) return null;
-    const buffer = Buffer.from(await res.arrayBuffer());
     const webp = await processImage(buffer, MAX_THUMBNAIL_WIDTH);
     return await saveImage(webp, "link-thumbnails");
   } catch {
@@ -70,8 +108,7 @@ async function tryFetchThumbnail(url: string): Promise<string | null> {
 }
 
 async function processSingleFeed(feed: ContentFeedRow) {
-  await assertSafeUrl(feed.feedUrl);
-  const parsed = await parser.parseURL(feed.feedUrl);
+  const parsed = await fetchAndParseFeed(feed.feedUrl);
   const items = parsed.items ?? [];
   if (items.length === 0) return;
 
@@ -140,8 +177,7 @@ export async function processContentFeeds(): Promise<void> {
 // feed yang bisa di-parse sebelum disimpen, biar gak nyimpen config yang bakal selalu gagal.
 export async function validateFeedUrl(feedUrl: string): Promise<{ ok: true; title: string } | { ok: false }> {
   try {
-    await assertSafeUrl(feedUrl);
-    const parsed = await parser.parseURL(feedUrl);
+    const parsed = await fetchAndParseFeed(feedUrl);
     return { ok: true, title: parsed.title ?? feedUrl };
   } catch {
     return { ok: false };
