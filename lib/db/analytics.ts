@@ -1,4 +1,4 @@
-import { and, count, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "./index";
 import { analyticsEvents, imageButtons, links, pages } from "./schema";
 import type { LinkType } from "./board";
@@ -75,20 +75,16 @@ function periodStart(period: Period, now: Date): Date {
   return new Date(now.getTime() - 365 * DAY_MS);
 }
 
-type RawEvent = {
-  eventType: "page_view" | "link_click";
-  pageId: number;
-  linkId: number | null;
-  referrer: string | null;
-  deviceType: "mobile" | "tablet" | "desktop" | null;
-  country: string | null;
-  createdAt: Date;
-};
+// Event SELALU dijumlah di SQL, gak pernah ditarik per-baris ke JS. Barisnya bisa dibanjirin
+// siapa pun tanpa login, dan narik setahun penuh bikin login + dashboard OOM.
+//
+// Buat chart, dijumlah per slot 15 menit (jumlah barisnya dibatesin waktu, bukan kunjungan) lalu
+// label jam/hari/bulannya tetep dihitung di JS. 15 menit karena semua zona waktu kelipatannya,
+// jadi hasilnya persis sama kayak ngitung per event.
+type EventSlot = { eventType: "page_view" | "link_click"; createdAt: Date; count: number };
 
-// Agregasi dilakukan di JS (bukan raw SQL date-bucketing/GROUP BY) -> traffic skala
-// project ini kecil (~10rb visitor/bulan per CLAUDE.md), dan satu query mentah + olah
-// di memory jauh lebih portable ketimbang SQL tanggal-spesifik SQLite.
-function buildChartSeries(events: RawEvent[], period: Period, now: Date): ChartPoint[] {
+// `slots` udah difilter dari awal periode di query-nya.
+function buildChartSeries(slots: EventSlot[], period: Period, now: Date): ChartPoint[] {
   if (period === "today") {
     const buckets = new Map<string, ChartPoint>();
     for (let i = 23; i >= 0; i--) {
@@ -96,14 +92,12 @@ function buildChartSeries(events: RawEvent[], period: Period, now: Date): ChartP
       const label = `${String(d.getHours()).padStart(2, "0")}:00`;
       buckets.set(label, { label, views: 0, clicks: 0 });
     }
-    const start = new Date(now.getTime() - 24 * HOUR_MS);
-    for (const e of events) {
-      if (e.createdAt < start) continue;
+    for (const e of slots) {
       const label = `${String(e.createdAt.getHours()).padStart(2, "0")}:00`;
       const bucket = buckets.get(label);
       if (!bucket) continue;
-      if (e.eventType === "page_view") bucket.views++;
-      else bucket.clicks++;
+      if (e.eventType === "page_view") bucket.views += e.count;
+      else bucket.clicks += e.count;
     }
     return Array.from(buckets.values());
   }
@@ -116,14 +110,12 @@ function buildChartSeries(events: RawEvent[], period: Period, now: Date): ChartP
       const key = d.toISOString().slice(0, 10);
       buckets.set(key, { label: key.slice(5), views: 0, clicks: 0 });
     }
-    const start = periodStart(period, now);
-    for (const e of events) {
-      if (e.createdAt < start) continue;
+    for (const e of slots) {
       const key = e.createdAt.toISOString().slice(0, 10);
       const bucket = buckets.get(key);
       if (!bucket) continue;
-      if (e.eventType === "page_view") bucket.views++;
-      else bucket.clicks++;
+      if (e.eventType === "page_view") bucket.views += e.count;
+      else bucket.clicks += e.count;
     }
     return Array.from(buckets.values());
   }
@@ -136,36 +128,37 @@ function buildChartSeries(events: RawEvent[], period: Period, now: Date): ChartP
     const key = `${d.getFullYear()}-${d.getMonth()}`;
     buckets.set(key, { label: months[d.getMonth()], views: 0, clicks: 0 });
   }
-  const start = periodStart("year", now);
-  for (const e of events) {
-    if (e.createdAt < start) continue;
+  for (const e of slots) {
     const key = `${e.createdAt.getFullYear()}-${e.createdAt.getMonth()}`;
     const bucket = buckets.get(key);
     if (!bucket) continue;
-    if (e.eventType === "page_view") bucket.views++;
-    else bucket.clicks++;
+    if (e.eventType === "page_view") bucket.views += e.count;
+    else bucket.clicks += e.count;
   }
   return Array.from(buckets.values());
 }
 
-function buildBreakdown(
-  events: RawEvent[],
-  period: Period,
-  now: Date,
-  field: "referrer" | "deviceType" | "country",
+// 8 nilai teratas. Kolom kedua di orderBy cuma biar urutan yang jumlahnya seri gak loncat-loncat.
+async function sqlBreakdown(
+  pageIds: number[],
+  column: typeof analyticsEvents.referrer | typeof analyticsEvents.country | typeof analyticsEvents.deviceType,
+  start: Date,
   fallbackLabel: string,
-): BreakdownRow[] {
-  const start = periodStart(period, now);
-  const counts = new Map<string, number>();
-  for (const e of events) {
-    if (e.eventType !== "page_view" || e.createdAt < start) continue;
-    const key = e[field] ?? fallbackLabel;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return Array.from(counts.entries())
-    .map(([label, count]) => ({ label, count }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 8);
+): Promise<BreakdownRow[]> {
+  const rows = await db
+    .select({ label: column, count: count() })
+    .from(analyticsEvents)
+    .where(
+      and(
+        inArray(analyticsEvents.pageId, pageIds),
+        eq(analyticsEvents.eventType, "page_view"),
+        gte(analyticsEvents.createdAt, start),
+      ),
+    )
+    .groupBy(column)
+    .orderBy(desc(count()), column)
+    .limit(8);
+  return rows.map((r) => ({ label: r.label ?? fallbackLabel, count: r.count }));
 }
 
 // Core bersama buat Overview (semua page user) dan tab Analytics (1 page doang) --
@@ -192,20 +185,35 @@ async function getAnalyticsForPages(
   }
   const slugByPageId = new Map(pageEntries.map((p) => [p.id, p.slug]));
 
-  const sinceLookback = new Date(now.getTime() - YEAR_LOOKBACK_MS);
-  const [events, linkRows] = await Promise.all([
+  const breakdownStart = periodStart(chartPeriod, now);
+  // Chart "today" = 24 jam ke belakang, bukan dari tengah malam kayak periodStart.
+  const chartStart = chartPeriod === "today" ? new Date(now.getTime() - 24 * HOUR_MS) : breakdownStart;
+  const since = (start: Date) => and(inArray(analyticsEvents.pageId, pageIds), gte(analyticsEvents.createdAt, start));
+  // 900 detik ditulis langsung, bukan ${parameter}: better-sqlite3 ngirim angka JS sebagai REAL,
+  // pembagiannya jadi gak bulat.
+  const slot = sql<number>`${analyticsEvents.createdAt} / 900`;
+
+  const [totals, byLink, slots, linkRows, referrers, devices, countries] = await Promise.all([
+    db
+      .select({ eventType: analyticsEvents.eventType, count: count() })
+      .from(analyticsEvents)
+      .where(since(new Date(now.getTime() - YEAR_LOOKBACK_MS)))
+      .groupBy(analyticsEvents.eventType),
     db
       .select({
-        eventType: analyticsEvents.eventType,
         pageId: analyticsEvents.pageId,
         linkId: analyticsEvents.linkId,
-        referrer: analyticsEvents.referrer,
-        deviceType: analyticsEvents.deviceType,
-        country: analyticsEvents.country,
-        createdAt: analyticsEvents.createdAt,
+        eventType: analyticsEvents.eventType,
+        count: count(),
       })
       .from(analyticsEvents)
-      .where(and(inArray(analyticsEvents.pageId, pageIds), gte(analyticsEvents.createdAt, sinceLookback))),
+      .where(since(periodStart(linksPeriod, now)))
+      .groupBy(analyticsEvents.pageId, analyticsEvents.linkId, analyticsEvents.eventType),
+    db
+      .select({ eventType: analyticsEvents.eventType, slot, count: count() })
+      .from(analyticsEvents)
+      .where(since(chartStart))
+      .groupBy(analyticsEvents.eventType, slot),
     db
       .select({
         id: links.id,
@@ -219,10 +227,13 @@ async function getAnalyticsForPages(
       .from(links)
       .leftJoin(imageButtons, eq(links.imageButtonId, imageButtons.id))
       .where(inArray(links.pageId, pageIds)),
+    sqlBreakdown(pageIds, analyticsEvents.referrer, breakdownStart, "Direct"),
+    sqlBreakdown(pageIds, analyticsEvents.deviceType, breakdownStart, "Unknown"),
+    sqlBreakdown(pageIds, analyticsEvents.country, breakdownStart, "Unknown"),
   ]);
 
-  const totalViews = events.filter((e) => e.eventType === "page_view").length;
-  const totalClicks = events.filter((e) => e.eventType === "link_click").length;
+  const totalViews = totals.find((r) => r.eventType === "page_view")?.count ?? 0;
+  const totalClicks = totals.find((r) => r.eventType === "link_click")?.count ?? 0;
 
   const linkMeta = new Map(
     linkRows.map((l) => [
@@ -238,11 +249,10 @@ async function getAnalyticsForPages(
       },
     ]),
   );
-  const linksStart = periodStart(linksPeriod, now);
   const clickCounts = new Map<number, number>();
-  for (const e of events) {
-    if (e.eventType !== "link_click" || !e.linkId || e.createdAt < linksStart) continue;
-    clickCounts.set(e.linkId, (clickCounts.get(e.linkId) ?? 0) + 1);
+  for (const r of byLink) {
+    if (r.eventType !== "link_click" || !r.linkId) continue;
+    clickCounts.set(r.linkId, (clickCounts.get(r.linkId) ?? 0) + r.count);
   }
   const topLinks: LinkRankRow[] = Array.from(clickCounts.entries())
     .map(([linkId, clicks]) => {
@@ -267,12 +277,11 @@ async function getAnalyticsForPages(
   // Ranking per page (views+clicks) -- baru relevan pas Overview gabung lintas-page;
   // di tab Analytics (1 page doang) hasilnya cuma 1 baris, biarin aja UI yang milih tampilin apa nggak.
   const pageStats = new Map<number, { views: number; clicks: number }>();
-  for (const e of events) {
-    if (e.createdAt < linksStart) continue;
-    const stat = pageStats.get(e.pageId) ?? { views: 0, clicks: 0 };
-    if (e.eventType === "page_view") stat.views++;
-    else stat.clicks++;
-    pageStats.set(e.pageId, stat);
+  for (const r of byLink) {
+    const stat = pageStats.get(r.pageId) ?? { views: 0, clicks: 0 };
+    if (r.eventType === "page_view") stat.views += r.count;
+    else stat.clicks += r.count;
+    pageStats.set(r.pageId, stat);
   }
   const topPages: PageRankRow[] = Array.from(pageStats.entries())
     .map(([pageId, stat]) => ({ pageId, pageSlug: slugByPageId.get(pageId) ?? "?", ...stat }))
@@ -281,12 +290,16 @@ async function getAnalyticsForPages(
   return {
     totalViews,
     totalClicks,
-    chartSeries: buildChartSeries(events, chartPeriod, now),
+    chartSeries: buildChartSeries(
+      slots.map((s) => ({ eventType: s.eventType, createdAt: new Date(s.slot * 900_000), count: s.count })),
+      chartPeriod,
+      now,
+    ),
     topLinks,
     topPages,
-    referrers: buildBreakdown(events, chartPeriod, now, "referrer", "Direct"),
-    devices: buildBreakdown(events, chartPeriod, now, "deviceType", "Unknown"),
-    countries: buildBreakdown(events, chartPeriod, now, "country", "Unknown"),
+    referrers,
+    devices,
+    countries,
   };
 }
 

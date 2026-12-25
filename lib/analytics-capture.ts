@@ -9,11 +9,13 @@ export function getDeviceType(userAgent: string | null): "mobile" | "tablet" | "
 }
 
 // Simpen hostname-nya aja (mis. "instagram.com"), bukan URL penuh -> lebih gampang
-// di-group. Null kalau kosong (direct) atau bukan URL valid.
+// di-group. Null kalau kosong (direct) atau bukan URL valid. Di-cap 255 char: hostname
+// sah maksimal 253, cap ini cuma penjaga kalau ada input ganjil -- nilai ini masuk kolom teks
+// analytics_events yang gak punya batas panjang.
 export function getReferrerHost(referrer: string | null): string | null {
   if (!referrer) return null;
   try {
-    return new URL(referrer).hostname.replace(/^www\./, "");
+    return new URL(referrer).hostname.replace(/^www\./, "").slice(0, 255);
   } catch {
     return null;
   }
@@ -26,17 +28,19 @@ export function getReferrerHost(referrer: string | null): string | null {
 export function getCampaignSource(searchParams: Record<string, string | string[] | undefined>): string | null {
   const raw = searchParams.utm_source ?? searchParams.ref;
   const value = Array.isArray(raw) ? raw[0] : raw;
-  return value?.trim() || null;
+  // Cap 64 char: utm_source/ref dikontrol pengunjung lewat query param dan langsung
+  // masuk kolom teks analytics_events tanpa batas -> tanpa cap bisa dipakai nggelembungin DB.
+  return value?.trim().slice(0, 64) || null;
 }
 
 // Self-hosted -> gak ada GeoIP database bawaan (nambah itu berat, lihat CLAUDE.md).
 // Cuma percaya header dari reverse proxy KALAU proxy-nya emang ngirim (Cloudflare,
 // Vercel dsb). Kalau gak ada satupun -> null, jangan nebak-nebak/fabricate lokasi.
 export function getCountryFromHeaders(headers: Headers): string | null {
-  return (
-    headers.get("cf-ipcountry") ||
-    headers.get("x-vercel-ip-country") ||
-    headers.get("x-country-code") ||
-    null
-  );
+  const raw = headers.get("cf-ipcountry") || headers.get("x-vercel-ip-country") || headers.get("x-country-code");
+  // Country code itu 2 huruf (ISO 3166-1 alpha-2). Divalidasi ketat: header ini bisa
+  // dipalsuin klien kalau reverse proxy gak nge-strip/overwrite -- tanpa cek, nilai sembarang
+  // (panjang/aneh) masuk kolom teks analytics. Ketat ke 2 huruf juga langsung mbuang spoof ngawur.
+  const trimmed = raw?.trim();
+  return trimmed && /^[A-Za-z]{2}$/.test(trimmed) ? trimmed.toUpperCase() : null;
 }
