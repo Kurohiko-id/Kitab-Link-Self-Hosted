@@ -26,6 +26,8 @@ const nextConfig: NextConfig = {
     // Karena ada proxy.ts, Next nge-buffer body request di memori dan MOTONG di 10MB
     // (default) -- upload di atas itu (mis. GIF background 11MB) bikin Server Action gagal
     // "Unexpected end of form" walau bodySizeLimit di atas udah 20mb. Samain 20mb.
+    // Buffer ini kejadian SEBELUM app ngecek login, jadi yang belum login disaring
+    // duluan di lib/body-guard.ts (dipasang dari instrumentation.ts).
     proxyClientMaxBodySize: "20mb",
 
     // Default-nya Next.js nyalain beberapa compile worker PARALEL sebanyak jumlah CPU

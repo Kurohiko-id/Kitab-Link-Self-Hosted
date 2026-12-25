@@ -2,6 +2,10 @@ export async function register() {
   // Guard runtime: node-cron cuma jalan di Node.js runtime, bukan edge.
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
 
+  // Paling awal: request yang udah keburu masuk sebelum baris ini gak ikut kesaring.
+  const { installBodyGuard } = await import("@/lib/body-guard");
+  installBodyGuard();
+
   // Auto-migrate SEBELUM apapun lain nyentuh DB (termasuk cek user di bawah) -- fresh
   // volume/container gak punya tabel sama sekali sampai ini jalan. Next.js nge-await
   // register() sampai selesai SEBELUM server mulai nerima request (dikonfirmasi langsung
