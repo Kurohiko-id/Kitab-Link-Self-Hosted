@@ -11,7 +11,7 @@ const PENDING_TTL_MS = 1000 * 60 * 5; // 5 menit -- cukup buat buka app authenti
 export async function grantPending2fa(userId: number) {
   const expires = Date.now() + PENDING_TTL_MS;
   const payload = `${userId}.${expires}`;
-  const value = `${payload}.${sign(payload)}`;
+  const value = `${payload}.${sign("pending-2fa", payload)}`;
 
   const store = await cookies();
   store.set(COOKIE_NAME, value, {
@@ -30,7 +30,7 @@ export async function getPending2faUserId(): Promise<number | null> {
 
   const [userIdRaw, expiresRaw, signature] = value.split(".");
   if (!userIdRaw || !expiresRaw || !signature) return null;
-  if (!verify(`${userIdRaw}.${expiresRaw}`, signature)) return null;
+  if (!verify("pending-2fa", `${userIdRaw}.${expiresRaw}`, signature)) return null;
   if (Date.now() > Number(expiresRaw)) return null;
 
   return Number(userIdRaw);

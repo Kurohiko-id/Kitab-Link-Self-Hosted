@@ -8,7 +8,7 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 hari
 export async function createSession(userId: number) {
   const expires = Date.now() + SESSION_TTL_MS;
   const payload = `${userId}.${expires}`;
-  const value = `${payload}.${sign(payload)}`;
+  const value = `${payload}.${sign("session", payload)}`;
 
   const store = await cookies();
   store.set(COOKIE_NAME, value, {
@@ -32,7 +32,7 @@ export async function getSession(): Promise<{ userId: number } | null> {
   if (!value) return null;
 
   const [userIdRaw, expiresRaw, signature] = value.split(".");
-  if (userIdRaw && expiresRaw && signature && verify(`${userIdRaw}.${expiresRaw}`, signature) && Date.now() <= Number(expiresRaw)) {
+  if (userIdRaw && expiresRaw && signature && verify("session", `${userIdRaw}.${expiresRaw}`, signature) && Date.now() <= Number(expiresRaw)) {
     return { userId: Number(userIdRaw) };
   }
 

@@ -13,7 +13,7 @@ const ENROLL_TTL_MS = 1000 * 60 * 10; // 10 menit -- cukup buat scan QR + baca k
 export async function savePendingTotpSecret(userId: number, secret: string) {
   const expires = Date.now() + ENROLL_TTL_MS;
   const payload = `${userId}.${secret}.${expires}`;
-  const value = `${payload}.${sign(payload)}`;
+  const value = `${payload}.${sign("totp-enroll", payload)}`;
 
   const store = await cookies();
   store.set(COOKIE_NAME, value, {
@@ -32,7 +32,7 @@ export async function getPendingTotpSecret(userId: number): Promise<string | nul
 
   const [userIdRaw, secret, expiresRaw, signature] = value.split(".");
   if (!userIdRaw || !secret || !expiresRaw || !signature) return null;
-  if (!verify(`${userIdRaw}.${secret}.${expiresRaw}`, signature)) return null;
+  if (!verify("totp-enroll", `${userIdRaw}.${secret}.${expiresRaw}`, signature)) return null;
   if (Number(userIdRaw) !== userId) return null;
   if (Date.now() > Number(expiresRaw)) return null;
 

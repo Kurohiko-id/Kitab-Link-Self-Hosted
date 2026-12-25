@@ -13,7 +13,7 @@ function cookieName(pageId: number) {
 export async function grantPageAccess(pageId: number) {
   const expires = Date.now() + ACCESS_TTL_MS;
   const payload = `${pageId}.${expires}`;
-  const value = `${payload}.${sign(payload)}`;
+  const value = `${payload}.${sign("page-access", payload)}`;
 
   const store = await cookies();
   store.set(cookieName(pageId), value, {
@@ -33,7 +33,7 @@ export async function hasPageAccess(pageId: number): Promise<boolean> {
   const [pageIdRaw, expiresRaw, signature] = value.split(".");
   if (!pageIdRaw || !expiresRaw || !signature) return false;
   if (Number(pageIdRaw) !== pageId) return false;
-  if (!verify(`${pageIdRaw}.${expiresRaw}`, signature)) return false;
+  if (!verify("page-access", `${pageIdRaw}.${expiresRaw}`, signature)) return false;
   if (Date.now() > Number(expiresRaw)) return false;
 
   return true;
