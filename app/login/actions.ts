@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { createSession, destroySession } from "@/lib/auth/session";
@@ -10,6 +10,7 @@ import { grantPending2fa, getPending2fa, clearPending2fa } from "@/lib/auth/pend
 import { decryptTotpSecret } from "@/lib/auth/totp-crypto";
 import { verifyTotpCode, consumeBackupCode } from "@/lib/auth/totp";
 import { isLockedOut, recordFailedAttempt, clearAttempts } from "@/lib/auth/unlock-rate-limit";
+import { clientAddress } from "@/lib/auth/client-address";
 import { generateResetToken, verifyResetToken, consumeResetToken } from "@/lib/auth/reset-password-token";
 import { getDictionary, type Locale } from "@/lib/i18n";
 
@@ -29,20 +30,18 @@ export async function login(locale: Locale, _prevState: LoginState, formData: Fo
   // Username ngarang tetep ikut dihitung & dikunci -- kalau cuma yang beneran ada, pesan
   // "terlalu banyak percobaan" malah ngebocorin username mana yang valid.
   const rlKey = `login:${username}`;
-  if (isLockedOut(rlKey)) {
+  const client = await clientAddress();
+  if (isLockedOut(rlKey, client)) {
     return { error: t.login.tooManyAttemptsError };
   }
   // Dicatat SEBELUM verifikasi, dihapus kalau sukses -- lihat unlockPage di
   // app/[slug]/password-actions.ts (request barengan gak boleh lolos dari hitungan).
-  recordFailedAttempt(rlKey, Boolean(user));
+  recordFailedAttempt(rlKey, Boolean(user), client);
 
-  if (!user) {
+  if (!(await verifyPassword(user?.passwordHash, password)) || !user) {
     return { error: t.login.invalidCredentialsError };
   }
-  if (!(await verifyPassword(user.passwordHash, password))) {
-    return { error: t.login.invalidCredentialsError };
-  }
-  clearAttempts(rlKey);
+  clearAttempts(rlKey, client);
 
   if (user.totpEnabled) {
     // Password cocok tapi belum lolos 2FA -- session PENUH belum kebentuk, cuma state
@@ -88,7 +87,17 @@ export async function verifyTotpLoginAction(
 
   if (/^\d{6}$/.test(code)) {
     try {
-      ok = await verifyTotpCode(decryptTotpSecret(user.totpSecret), code);
+      const step = await verifyTotpCode(decryptTotpSecret(user.totpSecret), code);
+      if (step !== null) {
+        // Satu kode cuma laku sekali. Syaratnya di UPDATE, bukan dicek duluan: dua request barengan
+        // pakai kode yang sama, cuma satu yang kebagian barisnya.
+        const claimed = await db
+          .update(users)
+          .set({ totpLastUsedStep: step })
+          .where(and(eq(users.id, userId), or(isNull(users.totpLastUsedStep), lt(users.totpLastUsedStep, step))))
+          .returning({ id: users.id });
+        ok = claimed.length > 0;
+      }
     } catch {
       // Master secret ilang/beda (volume gak ke-mount, dll) -> secret TOTP gak bisa
       // di-decrypt sama sekali. Kasih tau apa adanya, bukan 500 mentah -- backup code
@@ -136,8 +145,9 @@ export async function requestPasswordReset(
   if (!user) return { sent: true };
 
   const rlKey = `reset-request:${username}`;
-  if (isLockedOut(rlKey)) return { sent: true };
-  recordFailedAttempt(rlKey); // rate-limit generic -- cegah spam generate token/log, bukan soal salah/benar
+  const client = await clientAddress();
+  if (isLockedOut(rlKey, client)) return { sent: true };
+  recordFailedAttempt(rlKey, true, client); // rate-limit generic -- cegah spam generate token/log, bukan soal salah/benar
   generateResetToken(username);
 
   return { sent: true };

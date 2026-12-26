@@ -41,6 +41,9 @@ export const users = sqliteTable("users", {
   totpSecret: text("totp_secret"),
   totpEnabled: integer("totp_enabled", { mode: "boolean" }).notNull().default(false),
   totpBackupCodesJson: text("totp_backup_codes_json"),
+  // Langkah waktu (30 detik-an) kode terakhir yang dipakai. Kode dari langkah itu atau sebelumnya
+  // ditolak, jadi kode yang keintip gak bisa dipakai ulang selama masih berlaku.
+  totpLastUsedStep: integer("totp_last_used_step"),
   // YouTube Data API key (OPSIONAL, lihat lib/youtube-live.ts) -- di-ENCRYPT kayak totpSecret
   // (encryptSecret purpose "youtube-api-key"). Null = deteksi live pakai scraping HTML, yang
   // bisa ke-blokir anti-bot YouTube dari IP datacenter/VPS.

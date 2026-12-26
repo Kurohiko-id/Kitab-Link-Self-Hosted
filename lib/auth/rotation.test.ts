@@ -1,52 +1,8 @@
+import { butuh, form, sebagai, siapkanDb, type Toples } from "@/lib/testing/request";
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
-import { AsyncLocalStorage } from "node:async_hooks";
-import fs from "node:fs";
-import { createRequire } from "node:module";
-import os from "node:os";
-import path from "node:path";
-
-// Server action aslinya dipanggil langsung. Yang dipalsuin cuma cookie & cache Next, karena dua itu
-// butuh request beneran. Tiap `sebagai(...)` = satu browser dengan toples cookie sendiri.
-process.env.SECRET_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rotation-")), ".secret");
-process.env.DATABASE_PATH = ":memory:";
-
-type Toples = Map<string, string>;
-const browser = new AsyncLocalStorage<Toples>();
-const butuh = createRequire(path.join(process.cwd(), "package.json"));
-const palsu = (nama: string, exports: unknown) => {
-  const id = butuh.resolve(nama);
-  butuh.cache[id] = { id, filename: id, loaded: true, exports } as NodeJS.Module;
-};
-palsu("next/headers", {
-  headers: async () => new Headers(),
-  cookies: async () => {
-    const toples = browser.getStore()!;
-    return {
-      get: (n: string) => (toples.has(n) ? { name: n, value: toples.get(n)! } : undefined),
-      set: (n: string, v: string) => void toples.set(n, v),
-      delete: (n: string) => void toples.delete(n),
-    };
-  },
-});
-palsu("next/cache", { revalidatePath: () => {} });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const form = (isi: Record<string, string>) => {
-  const f = new FormData();
-  for (const [k, v] of Object.entries(isi)) f.append(k, v);
-  return f;
-};
-// redirect() Next = throw, di sini dianggap sukses biasa.
-const sebagai = <T>(toples: Toples, aksi: () => Promise<T>) =>
-  browser.run(toples, async () => {
-    try {
-      return await aksi();
-    } catch (e) {
-      if (String((e as { digest?: string }).digest).startsWith("NEXT_REDIRECT")) return undefined;
-      throw e;
-    }
-  });
 
 async function muat() {
   const { db } = await import("@/lib/db");
@@ -64,6 +20,7 @@ async function muat() {
     ...(await import("@/app/login/actions")),
     ...(await import("@/app/dashboard/settings-actions")),
     ...(await import("@/app/dashboard/page-actions")),
+    ...(await import("@/app/dashboard/totp-actions")),
     ...(await import("@/app/[slug]/password-actions")),
   };
 }
@@ -81,9 +38,8 @@ const unlock = (toples: Toples, pw: string) =>
   sebagai(toples, () => m.unlockPage(1, "/main", "en", undefined, form({ password: pw })));
 
 before(async () => {
-  const { migrate } = await import("drizzle-orm/better-sqlite3/migrator");
+  await siapkanDb();
   m = await muat();
-  migrate(m.db, { migrationsFolder: path.join(process.cwd(), "drizzle") });
   await m.db.insert(m.users).values({ username: "admin", passwordHash: await m.hashPassword(password) });
   await m.db.insert(m.pages).values({ userId: 1, slug: "main" });
   await login(pemilik, password);
@@ -101,7 +57,7 @@ test("login pakai password lama yang balapan sama ganti password gak dapet sesi 
     assert.deepEqual(hasil, { success: true });
     assert.equal(await masuk(penyusup), false, `${ms} ms`);
     assert.equal(await masuk(pemilik), true, "yang ganti password tetap login");
-    m.clearAttempts("login:admin");
+    m.clearAttempts("login:admin", "");
   }
 });
 
@@ -124,7 +80,7 @@ test("unlock halaman pakai password lama yang balapan sama ganti password halama
     const tamu: Toples = new Map();
     await Promise.all([setPw(baru), sleep(ms).then(() => unlock(tamu, lama))]);
     assert.equal(await bukaHalaman(tamu), false, `${ms} ms`);
-    m.clearAttempts("page:1");
+    m.clearAttempts("page:1", "");
     await unlock(tamu, baru);
     assert.equal(await bukaHalaman(tamu), true, "password baru tetap jalan");
     lama = baru;
@@ -150,6 +106,109 @@ test("langkah 2FA dari password lama ditolak sesudah password diganti, yang norm
   const telat: Toples = new Map();
   await login(telat, password);
   assert.deepEqual(await ganti(pemilik, password, "sesudah-2fa-123"), { success: true });
-  assert.ok((await kode(telat))?.error);
+  assert.match((await kode(telat))?.error ?? "", /expired/, "ditolak karena versinya, bukan karena kodenya");
   assert.equal(await masuk(telat), false);
+});
+
+const dari = (ip: string): Toples => new Map([["@ip", ip]]);
+const SALAH = "salah-12345";
+
+test("login & halaman: 8 tebakan salah dari satu alamat gak ngunci alamat lain", async () => {
+  const kunci = "halaman-uji";
+  await sebagai(pemilik, () => m.setPagePassword(1, form({ password: kunci })));
+  for (let i = 0; i < 8; i++) {
+    // Entri depan X-Forwarded-For dikarang penyerang, yang dihitung cuma yang terakhir.
+    await login(dari(`karangan-${i}, 1.1.1.1`), SALAH);
+    await unlock(dari(`karangan-${i}, 1.1.1.1`), SALAH);
+  }
+  assert.match((await login(dari("1.1.1.1"), "sesudah-2fa-123"))?.error ?? "", /Too many/);
+  assert.match((await unlock(dari("1.1.1.1"), kunci))?.error ?? "", /Too many/);
+
+  assert.deepEqual(await login(dari("2.2.2.2"), "sesudah-2fa-123"), { needsTotp: true });
+  const tamu = dari("2.2.2.2");
+  await unlock(tamu, kunci);
+  assert.equal(await bukaHalaman(tamu), true);
+});
+
+test("halaman rame: salah ketik puluhan orang gak nolak password yang bener, tebakannya tetep mentok di 200", async () => {
+  await m.db.insert(m.pages).values({ userId: 1, slug: "sebelah" });
+  for (const id of [1, 2]) await sebagai(pemilik, () => m.setPagePassword(id, form({ password: "halaman-rame" })));
+  const bisaMasuk = async (ip: string, id = 1) => {
+    const tamu = dari(ip);
+    await sebagai(tamu, () => m.unlockPage(id, "/", "en", undefined, form({ password: "halaman-rame" })));
+    return sebagai(tamu, () => m.hasPageAccess(id));
+  };
+  m.clearAttempts("page:1"); // sisa tes sebelumnya
+  for (let i = 0; i < 199; i++) m.recordFailedAttempt("page:1", true, `10.0.0.${i}`);
+  for (const ip of ["10.0.1.1", "10.0.1.2"]) assert.equal(await bisaMasuk(ip), true, "yang berhasil gak ngabisin jatah");
+  m.recordFailedAttempt("page:1", true, "10.0.0.199");
+  assert.equal(await bisaMasuk("10.0.1.3"), false);
+  assert.equal(await bisaMasuk("10.0.1.3", 2), true, "halaman lain gak ikut kekunci");
+  m.clearAttempts("page:1");
+});
+
+test("tebakan yang dikirim barengan tetep mentok di 8, login yang berhasil gak ngabisin jatah", async () => {
+  const diproses = async (tebak: () => Promise<{ error?: string } | undefined>) =>
+    (await Promise.all(Array.from({ length: 20 }, tebak))).filter((r) => !/Too many/.test(r?.error ?? "")).length;
+  assert.equal(await diproses(() => login(dari("7.7.7.1"), SALAH)), 8);
+  assert.equal(await diproses(() => unlock(dari("7.7.7.1"), SALAH)), 8);
+  for (let i = 0; i < 9; i++) assert.deepEqual(await login(dari("7.7.7.2"), "sesudah-2fa-123"), { needsTotp: true });
+});
+
+test("minta reset password terus-terusan: cuma 8 token per alamat", async (t) => {
+  const cetak = t.mock.method(console, "log", () => {});
+  for (let i = 0; i < 12; i++) {
+    await sebagai(dari("7.7.7.3"), () => m.requestPasswordReset("en", undefined, form({ username: "admin" })));
+  }
+  assert.equal(cetak.mock.callCount(), 8);
+});
+
+test("sesi kecolong gak bisa nebak password lewat aksi mana pun, pemiliknya dari alamat lain tetep bisa", async () => {
+  const maling: Toples = new Map([...pemilik, ["@ip", "6.6.6.6"]]);
+  const aksi = [
+    () => m.changePasswordAction("en", undefined, form({ currentPassword: SALAH, newPassword: "punya-maling-1" })),
+    () => m.disableTotpAction("en", undefined, form({ password: SALAH })),
+    () => m.regenerateBackupCodesAction("en", undefined, form({ password: SALAH })),
+    () => m.confirmTotpEnrollment("en", undefined, form({ password: SALAH, code: "000000" })),
+    () => m.updateAccountAction("en", undefined, form({ username: "maling", currentPassword: SALAH })),
+  ];
+  for (let i = 0; i < 8; i++) assert.match((await sebagai(maling, aksi[i % aksi.length]))?.error ?? "", /password is/i);
+  for (const a of aksi) assert.match((await sebagai(maling, a))?.error ?? "", /Too many/);
+  // Tebakan ke-9 yang kebetulan bener pun ditolak.
+  assert.match((await ganti(maling, "sesudah-2fa-123", "punya-maling-1"))?.error ?? "", /Too many/);
+  assert.deepEqual(await ganti(pemilik, "sesudah-2fa-123", "milik-asli-123"), { success: true });
+  assert.equal(await masuk(maling), false);
+});
+
+test("password halaman, kode sementara, dan password baru: 8-200 karakter, dicek di server", async () => {
+  const { eq } = await import("drizzle-orm");
+  const hash = async () => (await m.db.select().from(m.pages).where(eq(m.pages.id, 1)))[0].passwordHash;
+  const awal = await hash();
+  for (const password of ["1", "1234567", "x".repeat(201)]) {
+    await assert.rejects(sebagai(pemilik, () => m.setPagePassword(1, form({ password }))));
+  }
+  assert.equal(await hash(), awal);
+
+  const kode = (code: string, jam: number) => sebagai(pemilik, () => m.createTempAccessAction("en", 1, code, jam, ""));
+  assert.match((await kode("1234567", 1))?.error ?? "", /8 characters/);
+  assert.match((await kode("x".repeat(201), 1))?.error ?? "", /200/);
+  assert.deepEqual(await kode("kode-tamu", Number.NaN), {});
+  const [baris] = await m.db.select().from(m.pageAccessCodes);
+  assert.ok(Math.abs(baris.expiresAt.getTime() - Date.now() - 3_600_000) < 5000, "durasi ngawur = 1 jam");
+
+  assert.match((await ganti(pemilik, "milik-asli-123", "x".repeat(201)))?.error ?? "", /200/);
+  await sebagai(pemilik, () => m.setPagePassword(1, form({ password: "" })));
+  assert.equal(await hash(), null, "kosong = hapus password");
+});
+
+test("login pakai username yang gak ada: argon2 tetep jalan sekali, seberat username yang ada", async (t) => {
+  // Dihitung, bukan diukur waktunya: waktunya goyang kalau komputernya lagi sibuk.
+  const verify = t.mock.method(butuh("@node-rs/argon2"), "verify");
+  const tebak = (username: string) =>
+    sebagai(dari("198.51.100.77"), () => m.login("en", undefined, form({ username, password: SALAH })));
+  assert.deepEqual(await tebak("gak-ada"), await tebak("admin"), "pesannya sama");
+  const berat = verify.mock.calls.map((c: { arguments: unknown[] }) => String(c.arguments[0]).split("$", 4).join("$"));
+  assert.equal(berat.length, 2);
+  assert.match(berat[0], /^\$argon2id\$/);
+  assert.equal(berat[0], berat[1]);
 });

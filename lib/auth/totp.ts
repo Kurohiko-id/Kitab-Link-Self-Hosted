@@ -9,13 +9,14 @@ export function buildTotpUri(secret: string, email: string): string {
   return generateURI({ issuer: "Kitab Link", label: email, secret });
 }
 
-export async function verifyTotpCode(secret: string, code: string): Promise<boolean> {
+// Balikin langkah waktu kode-nya (buat disimpen sebagai users.totpLastUsedStep), atau null kalau salah.
+export async function verifyTotpCode(secret: string, code: string): Promise<number | null> {
   const trimmed = code.trim().replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(trimmed)) return false;
+  if (!/^\d{6}$/.test(trimmed)) return null;
   // epochTolerance 30s (1 time-step) -- toleransi clock drift wajar antara server & HP,
   // tanpa ini kode yang "baru aja ganti" pas user ngetik sering ketolak gara-gara telat 1-2 detik.
   const result = await verifyOtp({ secret, token: trimmed, epochTolerance: 30 });
-  return result.valid;
+  return result.valid && "timeStep" in result ? result.timeStep : null;
 }
 
 const BACKUP_CODE_COUNT = 10;

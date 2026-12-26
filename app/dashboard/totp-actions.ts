@@ -8,7 +8,7 @@ import { users } from "@/lib/db/schema";
 import { requireSession } from "@/lib/auth/require-session";
 import { generateTotpSecret, buildTotpUri, verifyTotpCode, generateBackupCodes, hashBackupCodes } from "@/lib/auth/totp";
 import { encryptTotpSecret } from "@/lib/auth/totp-crypto";
-import { verifyPassword } from "@/lib/auth/password";
+import { reauthError } from "@/lib/auth/reauth";
 import { savePendingTotpSecret, getPendingTotpSecret, clearPendingTotpSecret } from "@/lib/auth/pending-totp-enrollment";
 import { getDictionary, type Locale } from "@/lib/i18n";
 
@@ -44,13 +44,13 @@ export async function confirmTotpEnrollment(
   // sesaat (browser gak di-lock, XSS ringan) bisa daftarin/GANTI authenticator 2FA orang lain --
   // penyerang tinggal mulai enroll pakai secret-nya sendiri, jadi kodenya pasti valid. Password
   // jadi gerbang sebenernya. Sama pola kayak disableTotpAction & regenerateBackupCodesAction.
-  if (!user || !(await verifyPassword(user.passwordHash, password))) {
-    return { error: t.settings.currentPasswordWrong };
-  }
+  const error = await reauthError(user, password, t);
+  if (error) return { error };
 
   const secret = await getPendingTotpSecret(session.userId);
   const code = String(formData.get("code") ?? "");
-  if (!secret || !(await verifyTotpCode(secret, code))) {
+  const step = secret ? await verifyTotpCode(secret, code) : null;
+  if (!secret || step === null) {
     return { error: t.settings.totpInvalidCodeError };
   }
 
@@ -62,6 +62,7 @@ export async function confirmTotpEnrollment(
     .set({
       totpSecret: encryptTotpSecret(secret),
       totpEnabled: true,
+      totpLastUsedStep: step,
       totpBackupCodesJson: JSON.stringify(hashedCodes),
     })
     .where(eq(users.id, session.userId));
@@ -83,10 +84,8 @@ export async function disableTotpAction(
   const t = getDictionary(locale);
   const session = await requireSession();
   const [user] = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
-  const password = String(formData.get("password") ?? "");
-  if (!user || !(await verifyPassword(user.passwordHash, password))) {
-    return { error: t.settings.currentPasswordWrong };
-  }
+  const error = await reauthError(user, String(formData.get("password") ?? ""), t);
+  if (error) return { error };
 
   await db
     .update(users)
@@ -110,10 +109,8 @@ export async function regenerateBackupCodesAction(
   const t = getDictionary(locale);
   const session = await requireSession();
   const [user] = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
-  const password = String(formData.get("password") ?? "");
-  if (!user || !user.totpEnabled || !(await verifyPassword(user.passwordHash, password))) {
-    return { error: t.settings.currentPasswordWrong };
-  }
+  const error = await reauthError(user?.totpEnabled ? user : undefined, String(formData.get("password") ?? ""), t);
+  if (error) return { error };
 
   const backupCodes = generateBackupCodes();
   const hashedCodes = await hashBackupCodes(backupCodes);
