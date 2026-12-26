@@ -9,6 +9,7 @@ import { findOwnedGroup, getOwnedIds, requireOwnedGroup, requireOwnedLink } from
 import type { DisplayStyle, LinkType } from "@/lib/db/board";
 import { processImage } from "@/lib/images/process-image";
 import { deleteImage, saveFile, saveImage } from "@/lib/images/storage";
+import { deleteLinkFile } from "@/lib/db/link-file";
 import { fetchOgImageBuffer } from "@/lib/images/og-image";
 import { logActivity } from "@/lib/db/activity-log";
 import { readImageButtonWebp } from "@/lib/images/image-button-input";
@@ -29,12 +30,6 @@ const VALID_LINK_TYPES: LinkType[] = [
   "countdown",
   "discord_widget",
 ];
-
-// File link tipe "file" bisa berupa url eksternal ATAU upload sendiri (path relatif
-// "link-files/..") -> ini yang dites, bukan http(s) berarti upload lokal, aman dihapus.
-function isLocalUploadPath(value: string): boolean {
-  return !/^https?:\/\//i.test(value);
-}
 
 export type PersistBoardInput = {
   pageId: number;
@@ -96,9 +91,7 @@ export async function deleteLink(pageId: number, linkId: number) {
   await db.delete(links).where(eq(links.id, linkId));
   await deleteImage(existing.thumbnailPath);
   await deleteImage(existing.imageContentPath);
-  if (existing.linkType === "file" && isLocalUploadPath(existing.url)) {
-    await deleteImage(existing.url);
-  }
+  await deleteLinkFile(existing);
   logActivity(pageId, "link_deleted", existing.title);
   revalidatePath("/dashboard");
 }
@@ -269,9 +262,7 @@ export async function saveLinkAction(
       await deleteImage(existing.thumbnailPath);
     }
     // Ganti file upload lama (tipe "file") dengan yang baru -> file lama dihapus biar gak numpuk.
-    if (newLinkFilePath && existing?.linkType === "file" && existing.url && isLocalUploadPath(existing.url)) {
-      await deleteImage(existing.url);
-    }
+    if (newLinkFilePath) await deleteLinkFile(existing);
     await maybeFetchOgImage(linkId, displayStyle, url, finalThumbnailPath);
     logActivity(pageId, "link_updated", describeLinkChange(existing, { title, url, icon }));
   } else {

@@ -1,55 +1,10 @@
 import { FONT_LIBRARY, FONT_UPLOAD_EXTENSIONS } from "@/lib/font-library";
-import type {
-  AvatarShape,
-  BackgroundType,
-  ButtonAlign,
-  ButtonHover,
-  ButtonShadow,
-  ButtonSurface,
-  GroupLabelAlign,
-  GroupLabelStyle,
-  LinkIconPosition,
-  PageEntrance,
-  ProfileBorderStyle,
-  TextureType,
-  TextureParticleDirection,
-  ThemeTokens,
-} from "@/lib/theme";
+import { splitColors, TOKEN_ENUMS, type BackgroundType, type ThemeTokens } from "@/lib/theme";
 import { processImage } from "@/lib/images/process-image";
-import { deleteImage, saveFont, saveImage } from "@/lib/images/storage";
+import { saveFont, saveImage } from "@/lib/images/storage";
 
 const MAX_BACKGROUND_WIDTH = 1600;
 const MAX_FONT_UPLOAD_BYTES = 5 * 1024 * 1024;
-
-export const VALID_BG_TYPES: BackgroundType[] = [
-  "solid",
-  "gradient",
-  "aurora",
-  "glass",
-  "neon",
-  "paper",
-  "pixel",
-  "lines",
-  "waves",
-  "network",
-  "gravity",
-  "colormorph",
-  "blackhole",
-];
-
-const VALID_BUTTON_SURFACES: ButtonSurface[] = ["solid", "transparent", "glass", "blur", "neumorphism", "pixel"];
-const VALID_BUTTON_SHADOWS: ButtonShadow[] = ["none", "sm", "md", "lg"];
-const VALID_BUTTON_HOVERS: ButtonHover[] = ["none", "scale", "lift", "glow", "shine"];
-const VALID_PAGE_ENTRANCES: PageEntrance[] = ["none", "fade", "slide-up", "pop"];
-const VALID_BUTTON_ALIGNS: ButtonAlign[] = ["left", "center"];
-const VALID_AVATAR_SHAPES: AvatarShape[] = ["circle", "rounded", "square"];
-const VALID_PROFILE_BORDER_STYLES: ProfileBorderStyle[] = ["none", "solid", "fade"];
-const VALID_LINK_ICON_POSITIONS: LinkIconPosition[] = ["left", "right", "edge-left", "edge-right"];
-const VALID_TEXTURE_TYPES: TextureType[] = ["none", "grain", "noise", "watermark", "snow", "sakura", "particle", "firefly"];
-const VALID_PARTICLE_DIRECTIONS: TextureParticleDirection[] = ["up", "down", "left", "right", "none"];
-const VALID_GROUP_LABEL_ALIGNS: GroupLabelAlign[] = ["left", "center", "right"];
-const VALID_GROUP_LABEL_STYLES: GroupLabelStyle[] = ["plain", "lines", "pill", "underline", "wave", "wrap"];
-const VALID_SOCIAL_ICON_SURFACES: ThemeTokens["socialIconSurface"][] = ["filled", "transparent"];
 
 function pickEnum<T extends string>(valid: T[], raw: FormDataEntryValue | null, fallback: T): T {
   const value = String(raw ?? fallback);
@@ -57,7 +12,8 @@ function pickEnum<T extends string>(valid: T[], raw: FormDataEntryValue | null, 
 }
 
 // Parsing form theme-editor murni (gak butuh session/DB) -> dipisah dari saveThemeAction
-// biar bisa dites langsung tanpa perlu request context Next (cookies()).
+// biar bisa dites langsung tanpa perlu request context Next (cookies()). File lama yang diganti
+// dihapus sama pemanggilnya, sesudah theme-nya tersimpan.
 export async function buildThemeTokensFromForm(current: ThemeTokens, formData: FormData): Promise<ThemeTokens> {
   const removeBackgroundImage = formData.get("removeBackgroundImage") === "1";
   let backgroundImage = removeBackgroundImage ? null : current.backgroundImage;
@@ -67,19 +23,12 @@ export async function buildThemeTokensFromForm(current: ThemeTokens, formData: F
     const buffer = Buffer.from(await bgFile.arrayBuffer());
     const webp = await processImage(buffer, MAX_BACKGROUND_WIDTH, true);
     backgroundImage = await saveImage(webp, "theme-backgrounds");
-    if (current.backgroundImage) await deleteImage(current.backgroundImage);
-  } else if (removeBackgroundImage && current.backgroundImage) {
-    await deleteImage(current.backgroundImage);
   }
 
-  const backgroundColorsRaw = String(formData.get("backgroundColors") ?? "");
-  const backgroundColors = backgroundColorsRaw
-    .split(",")
-    .map((c) => c.trim())
-    .filter(Boolean);
+  const backgroundColors = splitColors(String(formData.get("backgroundColors") ?? ""));
 
   const backgroundTypeRaw = String(formData.get("backgroundType") ?? current.backgroundType);
-  const backgroundType = VALID_BG_TYPES.includes(backgroundTypeRaw as BackgroundType)
+  const backgroundType = TOKEN_ENUMS.backgroundType.includes(backgroundTypeRaw as BackgroundType)
     ? (backgroundTypeRaw as BackgroundType)
     : current.backgroundType;
 
@@ -92,10 +41,7 @@ export async function buildThemeTokensFromForm(current: ThemeTokens, formData: F
     if (FONT_UPLOAD_EXTENSIONS.includes(ext) && fontFile.size <= MAX_FONT_UPLOAD_BYTES) {
       const buffer = Buffer.from(await fontFile.arrayBuffer());
       customFontUrl = await saveFont(buffer, ext);
-      if (current.customFontUrl) await deleteImage(current.customFontUrl);
     }
-  } else if (removeCustomFont && current.customFontUrl) {
-    await deleteImage(current.customFontUrl);
   }
 
   const fontFamilyRaw = String(formData.get("fontFamily") ?? current.fontFamily);
@@ -113,11 +59,11 @@ export async function buildThemeTokensFromForm(current: ThemeTokens, formData: F
     ? Math.min(0.5, Math.max(-0.1, letterSpacingRaw))
     : current.letterSpacing;
 
-  const buttonSurface = pickEnum(VALID_BUTTON_SURFACES, formData.get("buttonSurface"), current.buttonSurface);
-  const buttonShadow = pickEnum(VALID_BUTTON_SHADOWS, formData.get("buttonShadow"), current.buttonShadow);
-  const buttonHover = pickEnum(VALID_BUTTON_HOVERS, formData.get("buttonHover"), current.buttonHover);
-  const pageEntrance = pickEnum(VALID_PAGE_ENTRANCES, formData.get("pageEntrance"), current.pageEntrance);
-  const buttonAlign = pickEnum(VALID_BUTTON_ALIGNS, formData.get("buttonAlign"), current.buttonAlign);
+  const buttonSurface = pickEnum(TOKEN_ENUMS.buttonSurface, formData.get("buttonSurface"), current.buttonSurface);
+  const buttonShadow = pickEnum(TOKEN_ENUMS.buttonShadow, formData.get("buttonShadow"), current.buttonShadow);
+  const buttonHover = pickEnum(TOKEN_ENUMS.buttonHover, formData.get("buttonHover"), current.buttonHover);
+  const pageEntrance = pickEnum(TOKEN_ENUMS.pageEntrance, formData.get("pageEntrance"), current.pageEntrance);
+  const buttonAlign = pickEnum(TOKEN_ENUMS.buttonAlign, formData.get("buttonAlign"), current.buttonAlign);
 
   const buttonBorderRadiusRaw = Number(formData.get("buttonBorderRadius"));
   const buttonBorderRadius = Number.isFinite(buttonBorderRadiusRaw)
@@ -129,15 +75,15 @@ export async function buildThemeTokensFromForm(current: ThemeTokens, formData: F
     ? Math.min(12, Math.max(0, buttonBorderWidthRaw))
     : current.buttonBorderWidth;
 
-  const profileAvatarShape = pickEnum(VALID_AVATAR_SHAPES, formData.get("profileAvatarShape"), current.profileAvatarShape);
+  const profileAvatarShape = pickEnum(TOKEN_ENUMS.profileAvatarShape, formData.get("profileAvatarShape"), current.profileAvatarShape);
   const profileBorderStyle = pickEnum(
-    VALID_PROFILE_BORDER_STYLES,
+    TOKEN_ENUMS.profileBorderStyle,
     formData.get("profileBorderStyle"),
     current.profileBorderStyle,
   );
-  const profileShadow = pickEnum(VALID_BUTTON_SHADOWS, formData.get("profileShadow"), current.profileShadow);
+  const profileShadow = pickEnum(TOKEN_ENUMS.profileShadow, formData.get("profileShadow"), current.profileShadow);
   const linkIconPosition = pickEnum(
-    VALID_LINK_ICON_POSITIONS,
+    TOKEN_ENUMS.linkIconPosition,
     formData.get("linkIconPosition"),
     current.linkIconPosition,
   );
@@ -151,7 +97,7 @@ export async function buildThemeTokensFromForm(current: ThemeTokens, formData: F
     ? Math.min(12, Math.max(0, profileBorderWidthRaw))
     : current.profileBorderWidth;
 
-  const textureType = pickEnum(VALID_TEXTURE_TYPES, formData.get("textureType"), current.textureType);
+  const textureType = pickEnum(TOKEN_ENUMS.textureType, formData.get("textureType"), current.textureType);
   const textureOpacityRaw = Number(formData.get("textureOpacity"));
   const textureOpacity = Number.isFinite(textureOpacityRaw)
     ? Math.min(1, Math.max(0, textureOpacityRaw))
@@ -159,15 +105,9 @@ export async function buildThemeTokensFromForm(current: ThemeTokens, formData: F
 
   // Cuma relevan pas textureType "particle" -- lihat getTextureOverlayVars di lib/theme.ts.
   const textureColorsRaw = formData.get("textureColors");
-  const textureColors =
-    textureColorsRaw === null
-      ? current.textureColors
-      : String(textureColorsRaw)
-          .split(",")
-          .map((c) => c.trim())
-          .filter(Boolean);
+  const textureColors = textureColorsRaw === null ? current.textureColors : splitColors(String(textureColorsRaw));
   const textureDirection = pickEnum(
-    VALID_PARTICLE_DIRECTIONS,
+    TOKEN_ENUMS.textureDirection,
     formData.get("textureDirection"),
     current.textureDirection ?? "up",
   );
@@ -176,13 +116,13 @@ export async function buildThemeTokensFromForm(current: ThemeTokens, formData: F
     ? Math.min(150, Math.max(6, textureDensityRaw))
     : current.textureDensity;
 
-  const groupLabelAlign = pickEnum(VALID_GROUP_LABEL_ALIGNS, formData.get("groupLabelAlign"), current.groupLabelAlign);
-  const groupLabelStyle = pickEnum(VALID_GROUP_LABEL_STYLES, formData.get("groupLabelStyle"), current.groupLabelStyle);
+  const groupLabelAlign = pickEnum(TOKEN_ENUMS.groupLabelAlign, formData.get("groupLabelAlign"), current.groupLabelAlign);
+  const groupLabelStyle = pickEnum(TOKEN_ENUMS.groupLabelStyle, formData.get("groupLabelStyle"), current.groupLabelStyle);
   const groupWrapBackground = formData.get("groupWrapBackground") === "1";
 
-  const socialIconShape = pickEnum(VALID_AVATAR_SHAPES, formData.get("socialIconShape"), current.socialIconShape);
+  const socialIconShape = pickEnum(TOKEN_ENUMS.socialIconShape, formData.get("socialIconShape"), current.socialIconShape);
   const socialIconSurface = pickEnum(
-    VALID_SOCIAL_ICON_SURFACES,
+    TOKEN_ENUMS.socialIconSurface,
     formData.get("socialIconSurface"),
     current.socialIconSurface,
   );

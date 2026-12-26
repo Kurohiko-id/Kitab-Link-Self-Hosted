@@ -1761,37 +1761,157 @@ export const THEME_PRESETS: ThemePreset[] = [
   },
 ];
 
-// Bentuk path hasil saveImage/saveFont ("theme-fonts/<nama>.<ext>"). Token bisa datang dari
-// file theme/backup orang lain, dan customFontUrl masuk ke <style> mentah -- selain bentuk ini
-// dibuang (null), termasuk "</style>" dan "../".
-const UPLOAD_PATH = /^[a-z0-9-]+\/[a-z0-9-]+\.[a-z0-9]{1,5}$/i;
+// Isi yang sah per token, dipakai parseThemeTokens di bawah dan form editor (lib/theme-form.ts).
+export const TOKEN_ENUMS = {
+  backgroundType: [
+    "solid",
+    "gradient",
+    "aurora",
+    "glass",
+    "neon",
+    "paper",
+    "pixel",
+    "lines",
+    "waves",
+    "network",
+    "gravity",
+    "colormorph",
+    "blackhole",
+  ],
+  buttonSurface: ["solid", "transparent", "glass", "blur", "neumorphism", "pixel"],
+  buttonShadow: ["none", "sm", "md", "lg"],
+  buttonHover: ["none", "scale", "lift", "glow", "shine"],
+  pageEntrance: ["none", "fade", "slide-up", "pop"],
+  buttonAlign: ["left", "center"],
+  profileAvatarShape: ["circle", "rounded", "square"],
+  profileBorderStyle: ["none", "solid", "fade"],
+  profileShadow: ["none", "sm", "md", "lg"],
+  linkIconPosition: ["left", "right", "edge-left", "edge-right"],
+  textureType: ["none", "grain", "noise", "watermark", "snow", "sakura", "particle", "firefly"],
+  textureDirection: ["up", "down", "left", "right", "none"],
+  groupLabelAlign: ["left", "center", "right"],
+  groupLabelStyle: ["plain", "lines", "pill", "underline", "wave", "wrap"],
+  socialIconShape: ["circle", "rounded", "square"],
+  socialIconSurface: ["filled", "transparent"],
+} satisfies { [K in keyof ThemeTokens]?: NonNullable<ThemeTokens[K]>[] };
 
-function uploadPathOrNull(value: unknown): string | null {
-  return typeof value === "string" && UPLOAD_PATH.test(value) ? value : null;
+// Batasnya sama dengan form Simpan.
+const TOKEN_RANGES: { [K in keyof ThemeTokens]?: [number, number] } = {
+  fontSize: [10, 32],
+  fontWeight: [100, 900],
+  letterSpacing: [-0.1, 0.5],
+  buttonBorderRadius: [0, 9999],
+  buttonBorderWidth: [0, 12],
+  profileBorderWidth: [0, 12],
+  textureOpacity: [0, 1],
+  socialIconRadius: [0, 9999],
+  containerWidth: [320, 720],
+};
+
+// Warna CSS: hex, nama ("white"), atau fungsi warna, boleh bersarang. Nilainya ditempel mentah ke style=""
+// dan gradient, jadi ";", url(), dan kurung yang gak berpasangan gak boleh lolos. Panjangnya dibatasi
+// karena satu warna bisa keulang ratusan kali di satu halaman (tekstur titik-titik).
+const MAX_COLOR_LENGTH = 64;
+const COLOR_CHARS = /^[\w\s.,%/+*#()-]*$/;
+const COLOR_FUNCTION =
+  /(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color|light-dark|var|env|calc|min|max|clamp)\([^()]*\)/gi;
+const ONE_COLOR = /^(?:@|#[0-9a-f]{3,8}|[a-z][a-z-]{2,29})$/i;
+// Di daftar warna boleh ada posisinya: "#fff 60%", "red 2em 50%", atau "30%" doang.
+const GRADIENT_STOP =
+  /^(?:(?:@|#[0-9a-f]{3,8}|[a-z][a-z-]{2,29})(?:\s+(?:@|[+-]?[\d.]+(?:e\d+)?(?:%|[a-z]{1,5})?)){0,2}|[+-]?[\d.]+(?:%|[a-z]{1,5}))$/i;
+
+function isColor(value: string, shape: RegExp): boolean {
+  // "/*" = komentar CSS, yang gak ditutup nelen semua gaya sesudahnya.
+  if (value.length > MAX_COLOR_LENGTH || !COLOR_CHARS.test(value) || value.includes("/*")) return false;
+  // Fungsi yang paling dalam dilipat jadi "@" sampai abis: var(--a, rgb(1, 2, 3)) -> var(--a, @) -> @
+  let rest = value;
+  for (let before = ""; rest !== before; ) {
+    before = rest;
+    rest = rest.replace(COLOR_FUNCTION, "@");
+  }
+  return shape.test(rest);
+}
+
+// Sengaja bukan regex: "/*" berulang tanpa penutup bikin regex-nya nyari sampai ujung teks berkali-kali.
+// Komentar yang gak ditutup dibiarin, nanti ditolak isColor.
+function stripComments(css: string): string {
+  const [head, ...rest] = css.split("/*");
+  return head + rest.map((part) => (part.includes("*/") ? ` ${part.slice(part.indexOf("*/") + 2)}` : `/*${part}`)).join("");
+}
+
+// Sisa salinan dari file CSS dibuang: komentar, "!important", dan ";" di ujung.
+function tidyColor(value: string): string {
+  const color = stripComments(value);
+  if (color.length > 200) return ""; // jauh di atas batasnya, gak usah diolah
+  return color.replace(/[\s;]+$/, "").replace(/!\s*important$/i, "").trim();
+}
+
+// Yang gak sah jadi kosong, BUKAN warna bawaan: tampilannya sama kayak browser yang ngabaiin nilai itu.
+function cleanColor(value: string): string {
+  const color = tidyColor(value);
+  return isColor(color, ONE_COLOR) ? color : "";
+}
+
+// Dipecah cuma di koma yang di luar kurung, biar "rgb(34, 193, 195), #fff" jadi dua warna, bukan empat.
+export function splitColors(raw: string): string[] {
+  const colors = [""];
+  let depth = 0;
+  for (const c of stripComments(raw)) {
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    if (c === "," && depth <= 0) colors.push("");
+    else colors[colors.length - 1] += c;
+  }
+  return colors.map((c) => c.trim()).filter(Boolean);
 }
 
 // Warna yang bukan daftar teks (mis. "#fff" polos dari JSON buatan AI) bikin halaman publik DAN tab
 // Theme error 500, jadi gak bisa dibenerin dari dashboard.
 function colorListOrUndefined(value: unknown): string[] | undefined {
-  return Array.isArray(value) && value.length > 0 && value.every((c) => typeof c === "string") ? value : undefined;
+  if (!Array.isArray(value) || !value.every((c) => typeof c === "string")) return undefined;
+  // Disambung dulu: theme lama kesimpan terpecah di tiap koma, termasuk yang di dalam "rgb(34, 193, 195)".
+  const colors = splitColors(value.join(",")).map(tidyColor).filter((c) => isColor(c, GRADIENT_STOP));
+  return colors.length > 0 ? colors : undefined;
+}
+
+// Bentuk path hasil saveImage/saveFont ("theme-fonts/<nama>.<ext>"), foldernya harus pas: file lama
+// ikut dihapus pas gambarnya diganti, jadi theme dari orang lain gak boleh bisa nunjuk ke avatar.
+// customFontUrl juga masuk ke <style> mentah, "</style>" dan "../" gugur di sini.
+function uploadPathOrNull(value: unknown, folder: "theme-backgrounds" | "theme-fonts"): string | null {
+  if (typeof value !== "string" || !value.startsWith(`${folder}/`)) return null;
+  return /^[a-z0-9-]+\.[a-z0-9]{1,5}$/i.test(value.slice(folder.length + 1)) ? value : null;
+}
+
+function tokenOrDefault(key: string, value: unknown, fallback: unknown): unknown {
+  const allowed = (TOKEN_ENUMS as Record<string, unknown[]>)[key];
+  if (allowed) return allowed.includes(value) ? value : fallback;
+  const range = TOKEN_RANGES[key as keyof ThemeTokens];
+  if (range) {
+    const n = Number.parseFloat(String(value)); // "18px" (JSON buatan AI) tetap kebaca 18
+    return Number.isFinite(n) ? Math.min(range[1], Math.max(range[0], n)) : fallback;
+  }
+  if (typeof fallback === "boolean") return typeof value === "boolean" ? value : fallback;
+  return typeof value === "string" ? cleanColor(value) : fallback; // token teks sisanya warna semua
 }
 
 const MAX_TOKENS_JSON = 100_000; // theme asli ~1 KB, isinya ikut ketulis ke tiap halaman publik
 
+// Semua pembaca theme (halaman publik, editor, impor, ekspor) lewat sini, dan isinya bisa datang dari
+// file orang lain. Jadi dibangun per token: yang gak sah jatuh ke default, key asing gak kebawa.
 export function parseThemeTokens(tokensJson: string | null | undefined): ThemeTokens {
   if (!tokensJson || tokensJson.length > MAX_TOKENS_JSON) return DEFAULT_THEME;
   try {
-    // "constructor" dkk dibuang: nama bawaan objek, lolos sebagai key di tabel gaya (SHADOW_PRESETS[...]).
-    const parsed = JSON.parse(tokensJson, (_key, v) => (typeof v === "string" && v in {} ? undefined : v)) ?? {};
+    const parsed = JSON.parse(tokensJson) ?? {};
     const density = Number(parsed.textureDensity);
+    const basic = Object.entries(DEFAULT_THEME).map(([key, fallback]) => [key, tokenOrDefault(key, parsed[key], fallback)]);
     return {
-      ...DEFAULT_THEME,
-      ...parsed,
+      ...(Object.fromEntries(basic) as ThemeTokens),
+      fontFamily: typeof parsed.fontFamily === "string" ? parsed.fontFamily : DEFAULT_THEME.fontFamily,
       backgroundColors: colorListOrUndefined(parsed.backgroundColors) ?? DEFAULT_THEME.backgroundColors,
-      backgroundImage: uploadPathOrNull(parsed.backgroundImage),
-      customFontUrl: uploadPathOrNull(parsed.customFontUrl),
+      backgroundImage: uploadPathOrNull(parsed.backgroundImage, "theme-backgrounds"),
+      customFontUrl: uploadPathOrNull(parsed.customFontUrl, "theme-fonts"),
       textureColors: colorListOrUndefined(parsed.textureColors),
-      textureDirection: Object.hasOwn(PARTICLE_DIRECTION_VECTORS, parsed.textureDirection) ? parsed.textureDirection : undefined,
+      textureDirection: TOKEN_ENUMS.textureDirection.includes(parsed.textureDirection) ? parsed.textureDirection : undefined,
       // Batas sama dengan form Simpan (lib/theme-form.ts). 1 juta titik = server kehabisan memori.
       textureDensity: density > 0 ? Math.min(150, density) : undefined,
     };

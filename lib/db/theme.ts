@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { db } from "./index";
 import { pages, themes } from "./schema";
 import { parseThemeTokens, type ThemeTokens } from "@/lib/theme";
@@ -35,4 +35,10 @@ export async function uniqueThemeName(userId: number, base: string): Promise<str
   let i = 2;
   while (names.has(`${base} (${i})`)) i++;
   return `${base} (${i})`;
+}
+
+// File gambar/font theme bisa dipakai bareng beberapa theme (hasil Duplicate).
+export async function isThemeFileInUse(path: string): Promise<boolean> {
+  const [row] = await db.select({ id: themes.id }).from(themes).where(sql`instr(${themes.tokensJson}, ${path}) > 0`).limit(1);
+  return Boolean(row);
 }

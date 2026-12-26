@@ -5,13 +5,13 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { pages, themes } from "@/lib/db/schema";
 import { requireOwnedPage } from "@/lib/db/pages";
-import { requireOwnedTheme, uniqueThemeName } from "@/lib/db/theme";
+import { isThemeFileInUse, requireOwnedTheme, uniqueThemeName } from "@/lib/db/theme";
 import { requireSession } from "@/lib/auth/require-session";
 import { parseThemeTokens, type ThemeTokens } from "@/lib/theme";
 import { buildThemeTokensFromForm } from "@/lib/theme-form";
 import { logActivity } from "@/lib/db/activity-log";
 import { convertBundleImages, isBundle, parseBundle } from "@/lib/theme-bundle";
-import { saveFont, saveImage } from "@/lib/images/storage";
+import { deleteImage, saveFont, saveImage } from "@/lib/images/storage";
 import { createImageButton, uniqueImageButtonLabel } from "@/lib/db/image-buttons";
 
 // Klik preset di gallery -> langsung jadi entry baru di library user (gak pernah edit
@@ -40,14 +40,20 @@ export async function setActiveThemeAction(pageId: number, themeId: number) {
 }
 
 export async function saveThemeAction(pageId: number, themeId: number, formData: FormData) {
-  const session = await requireSession();
-  const existing = await requireOwnedTheme(session.userId, themeId);
+  const page = await requireOwnedPage(pageId);
+  const existing = await requireOwnedTheme(page.userId, themeId);
   const current = parseThemeTokens(existing.tokensJson);
 
   const next = await buildThemeTokensFromForm(current, formData);
   const name = String(formData.get("name") ?? "").trim() || existing.name;
 
   await db.update(themes).set({ name, tokensJson: JSON.stringify(next) }).where(eq(themes.id, themeId));
+  // Dihapus belakangan dan cuma kalau gak ada theme lain yang masih makai: hasil Duplicate berbagi
+  // file yang sama, dan file theme dari orang lain bisa sengaja nyebut file milik theme kita.
+  for (const key of ["backgroundImage", "customFontUrl"] as const) {
+    const old = current[key];
+    if (old && old !== next[key] && !(await isThemeFileInUse(old))) await deleteImage(old);
+  }
   logActivity(pageId, "theme_edited", name);
   revalidatePath("/dashboard");
   revalidatePath("/[slug]", "page");

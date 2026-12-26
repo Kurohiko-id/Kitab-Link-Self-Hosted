@@ -17,6 +17,7 @@ import {
   getPageBackgroundStyle,
   getTextureOverlayStyle,
   parseThemeTokens,
+  splitColors,
   type ThemePreset,
   type ThemeTokens,
 } from "@/lib/theme";
@@ -528,24 +529,12 @@ export function ThemeEditor({
 
   function updateColors(raw: string) {
     setColorsInput(raw);
-    setTokens((prev) => ({
-      ...prev,
-      backgroundColors: raw
-        .split(",")
-        .map((c) => c.trim())
-        .filter(Boolean),
-    }));
+    setTokens((prev) => ({ ...prev, backgroundColors: splitColors(raw) }));
   }
 
   function updateTextureColors(raw: string) {
     setTextureColorsInput(raw);
-    setTokens((prev) => ({
-      ...prev,
-      textureColors: raw
-        .split(",")
-        .map((c) => c.trim())
-        .filter(Boolean),
-    }));
+    setTokens((prev) => ({ ...prev, textureColors: splitColors(raw) }));
   }
 
   // Klik card preset cuma preview doang (lihat previewPreset di atas) -- belum nyimpen
