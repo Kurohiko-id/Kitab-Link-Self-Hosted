@@ -23,6 +23,11 @@ export function getSetupToken(): string {
   return store.kitabSetupToken;
 }
 
+// Dipanggil begitu admin pertama jadi. Token lama langsung gak berlaku.
+export function consumeSetupToken(): void {
+  store.kitabSetupToken = undefined;
+}
+
 export function verifySetupToken(submitted: string): boolean {
   const expected = Buffer.from(getSetupToken());
   const actual = Buffer.from(submitted);

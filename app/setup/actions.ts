@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 import { createSession } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
-import { verifySetupToken } from "@/lib/auth/setup-token";
+import { consumeSetupToken, verifySetupToken } from "@/lib/auth/setup-token";
 import { getOrCreateDefaultPage } from "@/lib/db/pages";
 import { getDictionary, type Locale } from "@/lib/i18n";
 
@@ -44,7 +44,15 @@ export async function setupFirstAdmin(locale: Locale, _prevState: SetupState, fo
   }
 
   const passwordHash = await hashPassword(password);
-  const [user] = await db.insert(users).values({ username, passwordHash }).returning();
+  // Cek + insert dalam satu transaksi (sync): dua submit barengan sama-sama lolos cek di atas.
+  const user = db.transaction((tx) => {
+    if (tx.select({ id: users.id }).from(users).limit(1).get()) return null;
+    return tx.insert(users).values({ username, passwordHash }).returning().get();
+  });
+  if (!user) {
+    return { error: t.setup.alreadySetupError };
+  }
+  consumeSetupToken();
 
   await getOrCreateDefaultPage(user.id);
   await createSession(user.id, user.sessionVersion);
