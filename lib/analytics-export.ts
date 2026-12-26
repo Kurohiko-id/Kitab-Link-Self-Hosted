@@ -1,9 +1,12 @@
 import type { CrossPageAnalytics } from "@/lib/db/analytics";
 
-// RFC 4180-ish: quote field kalau ada koma/quote/newline, quote internal di-double.
+// RFC 4180-ish: quote field kalau ada koma/quote/newline, quote internal di-double. Teks yang diawali
+// = + - @ dikasih ' di depannya: Excel/Sheets ngejalanin sel kayak gitu sebagai rumus, dan isinya bisa
+// dari pengunjung (?utm_source=...). ";" dan tab ikut di-quote: Excel berbahasa Indonesia mecah kolomnya di
+// ";", jadi "x;=1+1" bakal jadi sel rumus sendiri.
 function csvField(value: string | number): string {
-  const s = String(value);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  const s = typeof value === "string" && /^[=+\-@\t\r\n]/.test(value) ? `'${value}` : String(value);
+  return /[",;\t\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 function csvRow(fields: (string | number)[]): string {
