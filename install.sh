@@ -219,14 +219,15 @@ volumes:
   ${CONTAINER_NAME}-data:
 EOF
 else
-  # Gak ada domain diisi -> gak butuh reverse proxy, publish port langsung ke host.
+  # Gak ada domain diisi -> gak butuh reverse proxy, publish port langsung ke host. IPv4 doang: lewat IPv6,
+  # Docker nyembunyiin alamat asli pengunjungnya, jadi batas percobaan login per alamat bisa diakalin.
   cat > docker-compose.yml << EOF
 services:
   $CONTAINER_NAME:
     image: ghcr.io/kurohiko-id/kitab-link-self-hosted:latest
     container_name: $CONTAINER_NAME
     ports:
-      - "3000:3000"
+      - "0.0.0.0:3000:3000"
     volumes:
       - ${CONTAINER_NAME}-data:/app/data
     restart: unless-stopped
@@ -257,6 +258,7 @@ if [ -n "$DOMAIN" ] && [ -n "$CADDYFILE_HOST_PATH" ]; then
   {
     echo ""
     echo "$SITE_HOSTS {"
+    echo "    header Strict-Transport-Security \"max-age=31536000\""
     echo "    reverse_proxy $CONTAINER_NAME:3000"
     echo "}"
   } >> "$CADDYFILE_HOST_PATH"

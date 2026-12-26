@@ -48,6 +48,8 @@ curl -fsSL https://raw.githubusercontent.com/Kurohiko-id/Kitab-Link-Self-Hosted/
 
 Kosongin aja pertanyaan domain kalau cuma mau akses `IP:3000` polos — gak perlu reverse proxy buat itu.
 
+Pakai reverse proxy sendiri (Nginx, Traefik, ...)? Pastikan dia ngirim `X-Forwarded-For` dan `X-Forwarded-Proto`, dan nyalain HSTS di situ (`Strict-Transport-Security: max-age=31536000`). Header keamanan lainnya udah dipasang Kitab Link sendiri.
+
 Panduan lengkap dengan screenshot: [Instalasi Mudah](https://kitablink.my.id/docs#easy-install) di docs.
 
 Mau kontrol penuh, atau server-nya udah ada app/domain lain? Ikuti panduan [Manual Installation](https://kitablink.my.id/docs/manual-install.html) di docs — dipandu langkah demi langkah, pelan-pelan. Ada juga [tutorial videonya di YouTube](https://www.youtube.com/watch?v=8lAqI0KibbU).

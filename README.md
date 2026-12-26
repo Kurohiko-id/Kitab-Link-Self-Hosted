@@ -48,6 +48,8 @@ curl -fsSL https://raw.githubusercontent.com/Kurohiko-id/Kitab-Link-Self-Hosted/
 
 Leave the domain question empty if you just want plain `IP:3000` access — no reverse proxy needed in that case.
 
+Using your own reverse proxy (Nginx, Traefik, ...)? Make sure it sends `X-Forwarded-For` and `X-Forwarded-Proto`, and turn on HSTS there (`Strict-Transport-Security: max-age=31536000`). Kitab Link sets its other security headers by itself.
+
 Full walkthrough with screenshots: [Easy Installation Method](https://kitablink.my.id/docs#easy-install) in the docs.
 
 Want full control instead, or already have other apps/domains on the server? Follow the [Manual Installation](https://kitablink.my.id/docs/manual-install.html) guide in the docs — it walks you through everything step by step, nice and slow. There's also a [video walkthrough on YouTube](https://www.youtube.com/watch?v=8lAqI0KibbU).

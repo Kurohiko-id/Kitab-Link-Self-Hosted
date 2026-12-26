@@ -16,7 +16,9 @@ services:
     image: ghcr.io/kurohiko-id/kitab-link-self-hosted:latest
     # build: .
     ports:
-      - "3000:3000"
+      # 0.0.0.0 = IPv4 doang. Lewat IPv6, Docker nyembunyiin alamat asli pengunjungnya, jadi batas
+      # percobaan login per alamat bisa diakalin.
+      - "0.0.0.0:3000:3000"
     volumes:
       - kitab-link-data:/app/data
     restart: unless-stopped
