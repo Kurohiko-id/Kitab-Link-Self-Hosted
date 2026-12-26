@@ -4,6 +4,24 @@ const nextConfig: NextConfig = {
   // Docker runner stage cuma butuh copy .next/standalone -- gak perlu bawa node_modules
   // penuh atau source TS-nya.
   output: "standalone",
+  poweredByHeader: false,
+
+  // Content-Security-Policy ada di proxy.ts (butuh nonce per request). HSTS sengaja gak di sini:
+  // itu berlaku buat semua port di host yang sama, jadi bisa matiin layanan http lain punya pemilik
+  // server. Dipasang di reverse proxy-nya, lihat install.sh.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+        ],
+      },
+      { source: "/(dashboard|login|setup)/:path*", headers: [{ key: "X-Frame-Options", value: "DENY" }] },
+    ];
+  },
 
   // Next.js dev server nge-block request ke aset "/_next/*" (termasuk JS chunk buat
   // hydration komponen client) kalau originnya bukan "localhost" atau hostname yang

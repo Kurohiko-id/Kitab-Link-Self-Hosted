@@ -25,9 +25,46 @@ function resolveSlugPath(pathname: string, slug: string): string | null {
   return null;
 }
 
+// Skrip inline cuma jalan kalau bawa nonce request ini, jadi skrip sisipan (XSS) diblokir browser.
+// Gaya, gambar, dan font sengaja dibuka: atribut style dipakai di mana-mana, dan Custom CSS pemilik
+// boleh nunjuk ke luar. frame-src juga: link tipe "embed" isinya URL bebas.
+// upgrade-insecure-requests JANGAN ditambah: install tanpa HTTPS (IP:3000) jadi gak bisa muat apa pun.
+function contentSecurityPolicy(nonce: string, pathname: string): string {
+  const isDev = process.env.NODE_ENV === "development"; // React dev butuh eval, HMR butuh websocket
+  return [
+    "default-src 'self'",
+    // cloudflareinsights: Cloudflare nyisipin skrip statistiknya sendiri ke situs yang lewat dia.
+    `script-src 'self' 'nonce-${nonce}' https://static.cloudflareinsights.com${isDev ? " 'unsafe-eval'" : ""}`,
+    `connect-src 'self' https://cloudflareinsights.com${isDev ? " ws:" : ""}`,
+    "style-src * 'unsafe-inline'",
+    "img-src * data: blob:",
+    "font-src * data:",
+    "frame-src *",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    // Halaman publik boleh ditempel di situs lain. Login & dashboard enggak (clickjacking).
+    ...(isAdminPath(pathname) ? ["frame-ancestors 'none'"] : []),
+  ].join("; ");
+}
+
 export async function proxy(request: NextRequest) {
+  const nonce = crypto.randomUUID();
+  const csp = contentSecurityPolicy(nonce, request.nextUrl.pathname);
+  // Next baca nonce-nya dari header request ini, terus masang sendiri ke semua skripnya.
+  // x-nonce buat skrip kita sendiri di app/layout.tsx.
+  const headers = new Headers(request.headers);
+  headers.set("Content-Security-Policy", csp);
+  headers.set("x-nonce", nonce);
+
+  const response = await route(request, { request: { headers } });
+  response.headers.set("Content-Security-Policy", csp);
+  return response;
+}
+
+async function route(request: NextRequest, init: { request: { headers: Headers } }): Promise<NextResponse> {
   const host = request.headers.get("host")?.split(":")[0]?.toLowerCase() ?? "";
-  if (!host) return NextResponse.next();
+  if (!host) return NextResponse.next(init);
 
   const [page] = await db
     .select({ id: pages.id, slug: pages.slug, domainVerified: pages.domainVerified })
@@ -35,7 +72,7 @@ export async function proxy(request: NextRequest) {
     .where(and(eq(pages.domainType, "custom_domain"), eq(pages.domainValue, host)))
     .limit(1);
 
-  if (!page) return NextResponse.next();
+  if (!page) return NextResponse.next(init);
 
   const { pathname } = request.nextUrl;
   if (isAdminPath(pathname)) {
@@ -50,11 +87,11 @@ export async function proxy(request: NextRequest) {
   }
 
   const rewritePath = resolveSlugPath(pathname, page.slug);
-  if (!rewritePath) return NextResponse.next();
+  if (!rewritePath) return NextResponse.next(init);
 
   const url = request.nextUrl.clone();
   url.pathname = rewritePath;
-  return NextResponse.rewrite(url);
+  return NextResponse.rewrite(url, init);
 }
 
 export const config = {
@@ -62,5 +99,5 @@ export const config = {
   // NextResponse.next() apa adanya), jadi query SQLite di proxy buat path itu percuma dan
   // kepanggil tiap gambar/redirect link dimuat. Verifikasi domain (domainVerified) tetep
   // ke-trigger normal dari request root "/" yang emang selalu ada di kunjungan page asli.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|robots.txt|uploads|r/).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|robots.txt|uploads/|r/).*)"],
 };

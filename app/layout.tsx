@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
 import { FONT_VARIABLE_CLASS } from "@/lib/fonts";
 import "./globals.css";
@@ -29,7 +30,9 @@ const THEME_INIT_SCRIPT = `
 })();
 `;
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // Dibaca di sini juga bikin SEMUA halaman (termasuk 404) dirender per request -- syarat nonce CSP.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html
       lang="en"
@@ -37,7 +40,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        {/* suppressHydrationWarning: browser ngosongin atribut nonce begitu halamannya kebaca */}
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       {/* Font Inter dipasang di <body>, BUKAN di wrapper per-halaman -- dialog/modal
           (Base UI Dialog) portal-nya nempel langsung ke <body>, jadi kalau font cuma
