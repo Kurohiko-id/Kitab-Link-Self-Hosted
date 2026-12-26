@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import type { Metadata } from "next";
+import { isLockedForVisitor } from "@/lib/auth/page-gate";
 import { parseProfileData } from "@/lib/profile";
 
 // Domain-nya bisa apa aja (subpath/subdomain/custom domain, lihat CLAUDE.md) -> base URL
@@ -18,11 +19,17 @@ export async function getBaseUrl(): Promise<string> {
 // ("/" dan "/${slug}") yang render PERSIS SAMA -> tanpa canonical yang konsisten di
 // keduanya, itu duplicate content di mata search engine. Caller yang nentuin mana yang
 // "asli" (lihat app/[slug]/page.tsx dan app/page.tsx).
-export function buildPublicPageMetadata(
-  page: { slug: string; profileJson: string },
+export async function buildPublicPageMetadata(
+  page: { id: number; userId: number; slug: string; profileJson: string; passwordHash: string | null },
   baseUrl: string,
   canonicalPath: string,
-): Metadata {
+): Promise<Metadata> {
+  // <head> ikut kekirim bareng form password-nya, jadi nama, bio, dan gambarnya gak boleh ada di situ.
+  // Slug aman (udah ada di URL), kecuali halaman ini lagi tampil di "/".
+  if (await isLockedForVisitor(page)) {
+    return { title: canonicalPath === "/" ? "Kitab Link" : `@${page.slug}`, robots: { index: false, follow: false } };
+  }
+
   const profile = parseProfileData(page.profileJson);
   const title = profile.seoTitle || profile.displayName || `@${page.slug}`;
   const description = profile.seoDescription || profile.bio || `Link-in-bio page for @${page.slug}`;

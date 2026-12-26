@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getSession } from "@/lib/auth/session";
-import { hasPageAccess } from "@/lib/auth/page-session";
+import { isLockedForVisitor } from "@/lib/auth/page-gate";
 import { recordLinkClick } from "@/lib/db/analytics";
 import { getReferrerHost, getDeviceType, getCountryFromHeaders } from "@/lib/analytics-capture";
 import { getLinkHref } from "@/lib/link-render";
@@ -24,8 +23,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ link
   const { link, page } = row;
 
   // ID link berurutan -> tanpa ini tujuan link di page ber-password bisa ditelusuri dari luar.
-  // Pemiliknya sendiri boleh (klik dari preview dashboard).
-  if (page.passwordHash && !(await hasPageAccess(page.id)) && (await getSession())?.userId !== page.userId) {
+  if (await isLockedForVisitor(page)) {
     return new NextResponse("Not found", { status: 404 });
   }
 

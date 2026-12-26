@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { ImageResponse } from "next/og";
 import { db } from "@/lib/db";
 import { pages } from "@/lib/db/schema";
+import { isLockedForVisitor } from "@/lib/auth/page-gate";
 import { parseProfileData } from "@/lib/profile";
 import { getThemeForPage } from "@/lib/db/theme";
 import { resolveUploadPath } from "@/lib/images/storage";
@@ -20,7 +21,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
   const { slug } = await params;
   const [page] = await db.select().from(pages).where(eq(pages.slug, slug)).limit(1);
 
-  if (!page) {
+  if (!page || (await isLockedForVisitor(page))) {
     return new ImageResponse(
       (
         <div style={{ display: "flex", width: "100%", height: "100%", alignItems: "center", justifyContent: "center", fontSize: 48, background: "#18181b", color: "#fff" }}>
@@ -48,7 +49,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     }
   }
 
-  return new ImageResponse(
+  const image = (border: React.CSSProperties) => new ImageResponse(
     (
       <div
         style={{
@@ -70,7 +71,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
             alt=""
             width={160}
             height={160}
-            style={{ borderRadius: "50%", objectFit: "cover", marginBottom: 32, border: `4px solid ${theme.cardBorder}` }}
+            style={{ borderRadius: "50%", objectFit: "cover", marginBottom: 32, ...border }}
           />
         ) : null}
         <div style={{ fontSize: 56, fontWeight: 700, textAlign: "center" }}>{displayName}</div>
@@ -81,4 +82,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ slug: s
     ),
     SIZE,
   );
+
+  // Satori throw pas gambarnya dibaca kalau warna garisnya gak dia kenal ("Red", oklch, var) -- mending
+  // tanpa garis daripada gambarnya gagal dibuat.
+  try {
+    const res = image({ border: `4px solid ${theme.cardBorder}` });
+    return new Response(await res.arrayBuffer(), res);
+  } catch {
+    return image({});
+  }
 }
