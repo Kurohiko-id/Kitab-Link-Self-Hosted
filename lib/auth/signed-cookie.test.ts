@@ -30,7 +30,8 @@ test("kadaluwarsa -> null", async () => {
 test("tanda tangan dirusak / format lama 3-ruas / sampah -> null", async () => {
   const { buildSignedToken, readSignedToken } = await import("./signed-cookie");
   const token = buildSignedToken("session", 1, 0, Date.now() + 60_000);
-  assert.equal(readSignedToken("session", token.slice(0, -1) + "0"), null); // sig diutak-atik
+  // sig diutak-atik. Huruf terakhirnya bisa aja emang udah "0", jadi jangan selalu diganti "0".
+  assert.equal(readSignedToken("session", token.slice(0, -1) + (token.endsWith("0") ? "1" : "0")), null);
   assert.equal(readSignedToken("session", "1.9999999999999.deadbeef"), null); // format lama (userId.expires.sig)
   assert.equal(readSignedToken("session", ""), null);
   assert.equal(readSignedToken("session", "a.b.c.d"), null);
