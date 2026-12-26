@@ -1,6 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, getTableColumns, isNull, or } from "drizzle-orm";
 import { db } from "./index";
-import { discordWidgets } from "./schema";
+import { discordWidgets, linkGroups, links, pages } from "./schema";
+import { parseDiscordWidgetId } from "@/lib/link-render";
 
 export type DiscordWidgetRow = typeof discordWidgets.$inferSelect;
 
@@ -11,11 +12,33 @@ export async function getDiscordWidgetsForPage(pageId: number): Promise<DiscordW
 // Dipake buat render widget "inline" -- linkType discord_widget nyimpen id row ini di kolom
 // url (lihat lib/link-render.ts parseDiscordWidgetId), dipanggil dari
 // app/api/discord-widget-config/route.ts (route handler, bukan langsung dari LinkCard yang
-// bisa ke-render client-side). Gak di-scope ke pageId -- data di tabel ini (guildId/style/
-// toggle) bukan rahasia, semuanya emang buat ditampilin ke pengunjung publik.
-export async function getDiscordWidgetById(id: number): Promise<DiscordWidgetRow | null> {
-  const [row] = await db.select().from(discordWidgets).where(eq(discordWidgets.id, id)).limit(1);
+// bisa ke-render client-side), yang juga ngecek siapa yang boleh lihat.
+export async function getDiscordWidgetById(id: number): Promise<(DiscordWidgetRow & { ownerId: number }) | null> {
+  const [row] = await db
+    .select({ ...getTableColumns(discordWidgets), ownerId: pages.userId })
+    .from(discordWidgets)
+    .innerJoin(pages, eq(discordWidgets.pageId, pages.id))
+    .where(eq(discordWidgets.id, id))
+    .limit(1);
   return row ?? null;
+}
+
+// Halaman yang lagi NAMPILIN widget ini: link-nya aktif dan grupnya kelihatan (syaratnya sama
+// kayak findVisibleLink). Bisa lebih dari satu, link hasil impor backup nunjuk widget yang sama.
+export async function getPagesShowingWidget(widgetId: number): Promise<{ id: number; passwordHash: string | null }[]> {
+  const rows = await db
+    .select({ id: pages.id, passwordHash: pages.passwordHash, url: links.url })
+    .from(links)
+    .innerJoin(pages, eq(links.pageId, pages.id))
+    .leftJoin(linkGroups, eq(links.groupId, linkGroups.id))
+    .where(
+      and(
+        eq(links.linkType, "discord_widget"),
+        eq(links.isActive, true),
+        or(isNull(links.groupId), eq(linkGroups.isVisible, true)),
+      ),
+    );
+  return rows.filter((row) => parseDiscordWidgetId(row.url) === widgetId);
 }
 
 // Dipake public-page-body.tsx -- widget mode "floating" dirender LANGSUNG di situ (posisi
