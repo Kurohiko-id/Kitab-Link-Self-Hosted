@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { apiTokens, webhooks } from "@/lib/db/schema";
 import { requireSession } from "@/lib/auth/require-session";
+import { requireOwnedPage } from "@/lib/db/pages";
 import { createApiToken } from "@/lib/auth/api-tokens";
 import { enqueueWebhookEvent } from "@/lib/webhooks";
 
@@ -34,6 +35,9 @@ export async function createWebhookAction(
   formData: FormData,
 ) {
   const session = await requireSession();
+  // Argumen server action datang mentah dari client, tipe TypeScript gak dijamin.
+  if (pageId !== null) await requireOwnedPage(pageId);
+  if (!webhooks.eventType.enumValues.includes(eventType)) throw new Error("Jenis event webhook tidak dikenal.");
   const trimmedUrl = String(formData.get("targetUrl") ?? "").trim();
   if (!trimmedUrl) return;
 

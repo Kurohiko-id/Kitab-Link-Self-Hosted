@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { scheduledRules, users } from "@/lib/db/schema";
+import { findOwnedGroup, findOwnedLink } from "@/lib/db/owned-rows";
 import { requireOwnedPage } from "@/lib/db/pages";
 import { requireSession } from "@/lib/auth/require-session";
 import { validateYoutubeApiKey } from "@/lib/youtube-live";
@@ -11,13 +12,17 @@ import { encryptYoutubeApiKey } from "@/lib/youtube-api-key";
 import type { ScheduleMode } from "@/lib/schedule-evaluate";
 import { checkAndApplyScheduledRule } from "@/lib/scheduled-rules";
 
-// Format target dari <select> di form: "group:3" atau "link:7".
-function parseTarget(formData: FormData): { targetType: "group" | "link"; targetId: number } | null {
+// Format target dari <select> di form: "group:3" atau "link:7". null kalau bukan milik page ini.
+async function parseTarget(
+  pageId: number,
+  formData: FormData,
+): Promise<{ targetType: "group" | "link"; targetId: number } | null> {
   const target = String(formData.get("target") ?? "");
   const [targetType, targetIdRaw] = target.split(":");
   const targetId = Number(targetIdRaw);
-  if ((targetType !== "group" && targetType !== "link") || !targetId) return null;
-  return { targetType, targetId };
+  if (targetType === "group" && (await findOwnedGroup(pageId, targetId))) return { targetType, targetId };
+  if (targetType === "link" && (await findOwnedLink(pageId, targetId))) return { targetType, targetId };
+  return null;
 }
 
 function parseMode(formData: FormData): ScheduleMode {
@@ -28,7 +33,7 @@ export async function createYoutubeLiveRule(pageId: number, formData: FormData) 
   await requireOwnedPage(pageId);
 
   const channelUrl = String(formData.get("channelUrl") ?? "").trim();
-  const target = parseTarget(formData);
+  const target = await parseTarget(pageId, formData);
   if (!channelUrl || !target) return;
 
   await db.insert(scheduledRules).values({
@@ -48,7 +53,7 @@ export async function createWeeklyScheduleRule(pageId: number, formData: FormDat
     .getAll("days")
     .map((d) => Number(d))
     .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
-  const target = parseTarget(formData);
+  const target = await parseTarget(pageId, formData);
   if (days.length === 0 || !target) return;
 
   // Input <input type="date"> cuma ngasih "YYYY-MM-DD" -> dilebarin ke akhir hari biar

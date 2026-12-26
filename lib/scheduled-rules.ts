@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { linkGroups, links, scheduledRules } from "@/lib/db/schema";
 import { checkYoutubeLive } from "@/lib/youtube-live";
@@ -25,14 +25,14 @@ async function applyRuleState(rule: ScheduledRuleRow, desiredVisible: boolean) {
       const [updated] = await db
         .update(linkGroups)
         .set({ isVisible: desiredVisible })
-        .where(eq(linkGroups.id, rule.targetId))
+        .where(and(eq(linkGroups.id, rule.targetId), eq(linkGroups.pageId, rule.pageId)))
         .returning();
       logActivity(rule.pageId, desiredVisible ? "group_shown" : "group_hidden", updated?.name ?? null, "automation", ruleLabel());
     } else {
       const [updated] = await db
         .update(links)
         .set({ isActive: desiredVisible })
-        .where(eq(links.id, rule.targetId))
+        .where(and(eq(links.id, rule.targetId), eq(links.pageId, rule.pageId)))
         .returning();
       logActivity(rule.pageId, desiredVisible ? "link_shown" : "link_hidden", updated?.title ?? null, "automation", ruleLabel());
     }

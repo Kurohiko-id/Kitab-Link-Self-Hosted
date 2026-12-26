@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { contentFeeds } from "@/lib/db/schema";
+import { findOwnedGroup } from "@/lib/db/owned-rows";
 import { requireOwnedPage } from "@/lib/db/pages";
 import { validateFeedUrl } from "@/lib/content-feeds";
 
@@ -19,7 +20,7 @@ export async function createContentFeedAction(
   const feedUrl = String(formData.get("feedUrl") ?? "").trim();
   const groupId = Number(formData.get("groupId"));
   const richPreview = formData.get("richPreview") === "1";
-  if (!feedUrl || !groupId) return { error: "Feed URL dan grup wajib diisi." };
+  if (!feedUrl || !(await findOwnedGroup(pageId, groupId))) return { error: "Feed URL dan grup wajib diisi." };
 
   const check = await validateFeedUrl(feedUrl);
   if (!check.ok) return { error: "Gagal baca feed ini -- pastikan URL RSS/Atom valid." };
