@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { canvasColor } from "@/lib/canvas-color";
 
 // Sama persis mekanismenya kayak GravityDustBackground (drag, gabung/absorb, saling
 // narik antar titik, narik partikel debu) -- BEDANYA cuma di draw(): di sini titiknya
@@ -23,8 +24,8 @@ export function BlackholeBackground({ colors }: { colors: string[] }) {
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
 
-    const hotColor = colors[1] ?? "#fff4d6";
-    const midColor = colors[2] ?? "#ff8a3d";
+    const hotColor = canvasColor(ctx, colors[1], "#fff4d6", "e6");
+    const midColor = canvasColor(ctx, colors[2], "#ff8a3d", "aa");
     const dustColor = "#ffffff";
     const particleCount = 90;
     const particleRadius = 1.2;
@@ -213,8 +214,8 @@ export function BlackholeBackground({ colors }: { colors: string[] }) {
         const diskOuter = r * 2.4;
         const disk = c.createRadialGradient(0, 0, r * 0.9, 0, 0, diskOuter);
         disk.addColorStop(0, "rgba(255,255,255,0.95)");
-        disk.addColorStop(0.35, `${hotColor}e6`);
-        disk.addColorStop(0.7, `${midColor}aa`);
+        disk.addColorStop(0.35, hotColor);
+        disk.addColorStop(0.7, midColor);
         disk.addColorStop(1, "rgba(90,20,10,0)");
         c.beginPath();
         c.arc(0, 0, diskOuter, 0, Math.PI * 2);

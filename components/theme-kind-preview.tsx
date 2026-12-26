@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { canvasColor } from "@/lib/canvas-color";
 import type { ThemeTokens } from "@/lib/theme";
 
 const DEFAULT_TEXTURE_COLORS: Partial<Record<ThemeTokens["textureType"], string[]>> = {
@@ -89,12 +90,12 @@ export function ThemeKindPreview({ tokens }: { tokens: ThemeTokens }) {
     if (tokens.backgroundType === "gravity") {
       ctx.fillStyle = colors[0] ?? "#111";
       ctx.fillRect(0, 0, w, h);
-      const glow = colors[1] ?? "#67b5bf";
+      const glow = canvasColor(ctx, colors[1], "#67b5bf", "cc");
       const cx = w / 2;
       const cy = h / 2;
       const r = Math.min(w, h) * 0.22;
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 3.2);
-      g.addColorStop(0, glow + "cc");
+      g.addColorStop(0, glow);
       g.addColorStop(1, "transparent");
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -115,8 +116,8 @@ export function ThemeKindPreview({ tokens }: { tokens: ThemeTokens }) {
     if (tokens.backgroundType === "blackhole") {
       ctx.fillStyle = colors[0] ?? "#050608";
       ctx.fillRect(0, 0, w, h);
-      const hot = colors[1] ?? "#fff4d6";
-      const mid = colors[2] ?? "#ff8a3d";
+      const hot = canvasColor(ctx, colors[1], "#fff4d6", "e6");
+      const mid = canvasColor(ctx, colors[2], "#ff8a3d", "aa");
       const cx = w / 2;
       const cy = h / 2;
       const r = Math.min(w, h) * 0.24;
@@ -136,8 +137,8 @@ export function ThemeKindPreview({ tokens }: { tokens: ThemeTokens }) {
       const diskOuter = r * 2.4;
       const disk = ctx.createRadialGradient(0, 0, r * 0.9, 0, 0, diskOuter);
       disk.addColorStop(0, "rgba(255,255,255,.95)");
-      disk.addColorStop(0.35, hot + "e6");
-      disk.addColorStop(0.7, mid + "aa");
+      disk.addColorStop(0.35, hot);
+      disk.addColorStop(0.7, mid);
       disk.addColorStop(1, "rgba(90,20,10,0)");
       ctx.beginPath();
       ctx.arc(0, 0, diskOuter, 0, Math.PI * 2);
@@ -173,7 +174,7 @@ export function ThemeKindPreview({ tokens }: { tokens: ThemeTokens }) {
         const x = seed(i * 4 + 1) * w;
         const y = seed(i * 4 + 2) * h;
         const size = blurred ? 4 + seed(i * 4 + 3) * 5 : 1.6 + seed(i * 4 + 3) * 1.6;
-        const color = palette[i % palette.length];
+        const color = canvasColor(ctx, palette[i % palette.length], fallback[0]);
         if (blurred) {
           const g = ctx.createRadialGradient(x, y, 0, x, y, size);
           g.addColorStop(0, color);

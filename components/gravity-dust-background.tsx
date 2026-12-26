@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { canvasColor } from "@/lib/canvas-color";
 
 // Adaptasi CodePen "gravity point" (canvas Vector/GravityPoint) -- klik di mana aja di
 // halaman nambahin titik gravitasi: dia narik SEMUA partikel dikit (bukan cuma yang
@@ -24,8 +25,8 @@ export function GravityDustBackground({ colors }: { colors: string[] }) {
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
 
-    const glowColor = colors[1] ?? "#67b5bf";
-    const accentColor = colors[2] ?? "#ffc400";
+    const glowColor = canvasColor(ctx, colors[1], "#67b5bf", "c0");
+    const accentColor = canvasColor(ctx, colors[2], "#ffc400", "44");
     const particleCount = 90;
     const particleRadius = 1.2;
     const initialGravityRadius = 10;
@@ -205,7 +206,7 @@ export function GravityDustBackground({ colors }: { colors: string[] }) {
         const r = Math.random() * this.currentRadius * 0.7 + this.currentRadius * 0.3;
         const inner = c.createRadialGradient(this.x, this.y, r, this.x, this.y, this.currentRadius);
         inner.addColorStop(0, "rgba(0,0,0,0.9)");
-        inner.addColorStop(1, Math.random() < 0.2 ? `${accentColor}44` : `${glowColor}c0`);
+        inner.addColorStop(1, Math.random() < 0.2 ? accentColor : glowColor);
         c.beginPath();
         c.arc(this.x, this.y, this.currentRadius, 0, Math.PI * 2);
         c.fillStyle = inner;
