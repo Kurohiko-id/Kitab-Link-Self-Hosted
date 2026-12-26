@@ -88,7 +88,7 @@ export const pages = sqliteTable("pages", {
   passwordHash: text("password_hash"),
   // Dinaikin tiap password page diganti atau kode akses sementara dicabut
   // -> semua cookie kitab_page_<id> lama ditolak hasPageAccess. Pencabutan kode = kill switch
-  // kasar (semua pengunjung page kelempar, tinggal masuk ulang pakai password) -- ponytail:
+  // kasar (semua pengunjung page kelempar, tinggal masuk ulang pakai password),
   // sengaja gak per-cookie, revoke itu jarang & sensitif, invalidasi borongan jauh lebih simpel.
   accessVersion: integer("access_version").notNull().default(0),
   profileJson: text("profile_json").notNull().default("{}"),

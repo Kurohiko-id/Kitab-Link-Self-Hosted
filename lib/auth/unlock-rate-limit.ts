@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 // Rate limit percobaan password/TOTP -- in-memory per proses, sengaja gak butuh tabel/Redis
 // (skala project ini kecil, lihat CLAUDE.md). Key-nya string berprefix ("page:5", "login:x@y.com",
 // "totp:12") biar namespace beda-beda gak collide walau nilai mentahnya sama.
-// ponytail: reset kalau server restart, cukup buat nahan brute-force kasar di 1 proses
+// Reset kalau server restart, cukup buat nahan brute-force kasar di 1 proses
 // yang sama, upgrade ke store persisten kalau nanti jalan multi-instance.
 //
 // Soal ukuran Map: username di "login:" itu input bebas. Pertumbuhannya dibatasi dua lapis:
@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 //
 // `client` (alamat pengunjung) bikin hitungannya dua: per klien (ketat), dan gabungan semua klien
 // (longgar). Tanpa itu, 8 tebakan ngawur dari siapa pun ngunci pemiliknya juga.
-// ponytail: penyerang dengan banyak alamat masih bisa nyampe batas gabungan dan ngunci semua orang
+// Batasnya: penyerang dengan banyak alamat masih bisa nyampe batas gabungan dan ngunci semua orang
 // 5 menit. Kalau kejadian, kecualiin browser yang pernah berhasil login (cookie perangkat).
 const MAX_ATTEMPTS = 8;
 const MAX_ATTEMPTS_ALL_CLIENTS = 40;

@@ -147,7 +147,7 @@ async function apiGet(path: string, params: Record<string, string>, apiKey: stri
   return json;
 }
 
-// ponytail: cache per-proses (bisa beda instance antara cron & tombol refresh, lihat
+// Cache per-proses (bisa beda instance antara cron & tombol refresh, lihat
 // komentar latestReleaseJson di schema.ts) -- miss cuma nambah 1 unit kuota, bukan salah.
 const channelIdCache = new Map<string, string>();
 
@@ -220,7 +220,7 @@ export async function validateYoutubeApiKey(apiKey: string): Promise<string | nu
 // API dari IP yang sama juga ditolak "Sign in to confirm you're not a bot"). Belum ada cara
 // scraping yang kebukti reliable ngatasin itu -- upgrade ke YouTube Data API resmi (OAuth,
 // liveBroadcasts.list mine=true) kalau butuh akurat 100% terlepas dari varian HTML yang
-// diterima IP server. ponytail: sampai saat itu, badge/auto-show cuma gak update pas kena
+// diterima IP server. Sampai saat itu, badge/auto-show cuma gak update pas kena
 // varian kosong (aman, gak salah nunjukin apa-apa), bukan sok tau nebak status-nya.
 //
 // `apiKey` diisi -> pakai jalur YouTube Data API di atas (akurat, gak kena blokir IP),
