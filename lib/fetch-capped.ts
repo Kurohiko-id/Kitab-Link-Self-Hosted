@@ -1,13 +1,15 @@
-// Fetch yang MEMBATASI ukuran respons dan beneran membatalkan unduhan saat lewat batas.
-// Bedanya sama rss-parser `parseURL`: library itu cuma `reject` pas timeout TAPI gak pernah
-// `req.destroy()` -- socketnya tetep nerima byte di latar (`xml += chunk`) sampai heap habis.
-// Di sini begitu akumulasi lewat `maxBytes`, controller.abort() menutup koneksi undici-nya.
-//
-// Catatan: ini BELUM nge-guard redirect/DNS-rebinding (lihat lib/safe-url.ts).
-// Caller tetap wajib panggil assertSafeUrl(url) sebelum fetch kalau URL-nya bisa dikendalikan
-// pihak luar. Helper ini fokus ke satu hal: batas ukuran + timeout yang benar-benar abort.
+import http, { type IncomingMessage } from "node:http";
+import https from "node:https";
+import { pipeline } from "node:stream";
+import { constants, createBrotliDecompress, createUnzip } from "node:zlib";
+import { assertSafeUrl, safeLookup } from "@/lib/safe-url";
+
+// Satu pintu buat semua request ke URL yang bisa ditentuin orang lain (feed, gambar, situs yang
+// di-link, webhook). Pakai node:http, bukan fetch(): cuma di sini alamat hasil DNS bisa dicek di
+// koneksinya sendiri (safeLookup). Tiap redirect dicek ulang, ukuran dan waktunya dibatasi.
 
 export const DEFAULT_FETCH_TIMEOUT_MS = 8000;
+const USER_AGENT = "Mozilla/5.0 (compatible; KitabLinkBot/1.0)";
 
 export class ResponseTooLargeError extends Error {
   constructor(public readonly maxBytes: number) {
@@ -16,37 +18,80 @@ export class ResponseTooLargeError extends Error {
   }
 }
 
-// Baca body respons sampai maksimal `maxBytes`; kalau server ngirim lebih, koneksi dibatalkan
-// dan ResponseTooLargeError dilempar (BUKAN diam-diam dipotong). `res` dikembalikan supaya
-// caller bisa cek `res.ok`/content-type sendiri. Body kosong untuk !ok / tanpa body.
+type FetchOptions = {
+  maxBytes: number; // 0 = cuma butuh status, isinya gak diunduh
+  timeoutMs?: number;
+  maxRedirects?: number;
+  method?: "GET" | "HEAD" | "POST";
+  headers?: Record<string, string>;
+  body?: string;
+};
+
+function open(url: URL, { method = "GET", headers, body }: FetchOptions, signal: AbortSignal): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const options = {
+      method,
+      signal,
+      lookup: safeLookup,
+      headers: { "User-Agent": USER_AGENT, Accept: "*/*", "Accept-Encoding": "gzip, br", ...headers },
+    };
+    const req = (url.protocol === "https:" ? https : http).request(url, options, resolve).on("error", reject);
+    // Jawaban 101 nutup koneksi tanpa "response" maupun "error". Tanpa ini nunggunya selamanya, dan cron
+    // yang jalan satu-satu ikut berhenti.
+    req.on("close", () => reject(new Error("Koneksi ditutup sebelum dijawab."))).end(body);
+  });
+}
+
+// Lapis yang terakhir dipasang server dibuka duluan. Yang gak dikenal dibiarin apa adanya. Sengaja
+// toleran ke gzip yang kepotong, sama kayak browser.
+function decoded(res: IncomingMessage): NodeJS.ReadableStream {
+  const layers = (res.headers["content-encoding"] ?? "").toLowerCase().split(",").reverse();
+  if (layers.length > 5) throw new Error("Terlalu banyak lapis kompresi.");
+  return layers.reduce<NodeJS.ReadableStream>((body, layer) => {
+    if (/^\s*(?:(?:x-)?gzip|deflate)\s*$/.test(layer)) {
+      return pipeline(body, createUnzip({ finishFlush: constants.Z_SYNC_FLUSH }), () => {});
+    }
+    return layer.trim() === "br" ? pipeline(body, createBrotliDecompress(), () => {}) : body;
+  }, res);
+}
+
+// Lewat `maxBytes` = koneksi ditutup dan ResponseTooLargeError dilempar (BUKAN diam-diam dipotong).
+// Yang dihitung ukuran sesudah didekompresi. Buffer kosong kalau statusnya bukan 2xx.
 export async function fetchCapped(
-  url: string,
-  opts: { maxBytes: number; timeoutMs?: number; headers?: Record<string, string> },
-): Promise<{ res: Response; buffer: Buffer }> {
-  const { maxBytes, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, headers } = opts;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal, headers, redirect: "follow" });
-    if (!res.ok || !res.body) {
-      controller.abort();
-      return { res, buffer: Buffer.alloc(0) };
+  rawUrl: string,
+  options: FetchOptions,
+): Promise<{ ok: boolean; status: number; contentType: string; buffer: Buffer }> {
+  const { maxBytes, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, maxRedirects = 20 } = options; // 20 = batasnya fetch()
+  const signal = AbortSignal.timeout(timeoutMs);
+  let url = assertSafeUrl(rawUrl);
+
+  for (let hop = 0; ; hop++) {
+    const res = await open(url, options, signal);
+    const status = res.statusCode ?? 0;
+
+    if (status >= 300 && status < 400 && res.headers.location) {
+      res.destroy();
+      if (hop === maxRedirects) throw new Error("Terlalu banyak redirect.");
+      // Node baca header sebagai latin1, padahal ada server yang ngirim UTF-8 mentah ("/café").
+      url = assertSafeUrl(new URL(Buffer.from(res.headers.location, "latin1").toString(), url));
+      continue;
     }
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
+
+    const ok = status >= 200 && status < 300;
+    const contentType = res.headers["content-type"] ?? "";
+    if (!ok || maxBytes === 0) {
+      res.destroy();
+      return { ok, status, contentType, buffer: Buffer.alloc(0) };
+    }
+
+    const chunks: Buffer[] = [];
     let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > maxBytes) {
-        controller.abort(); // tutup socket undici -> unduhan beneran berhenti
-        throw new ResponseTooLargeError(maxBytes);
-      }
-      chunks.push(value);
+    for await (const chunk of decoded(res) as AsyncIterable<Buffer>) {
+      total += chunk.length;
+      if (total > maxBytes) throw new ResponseTooLargeError(maxBytes); // keluar dari loop = koneksi ditutup
+      chunks.push(chunk);
     }
-    return { res, buffer: Buffer.concat(chunks) };
-  } finally {
-    clearTimeout(timer);
+    signal.throwIfAborted(); // tanpa Content-Length, isi yang kepotong waktu habis keliatan kayak selesai biasa
+    return { ok, status, contentType, buffer: Buffer.concat(chunks) };
   }
 }

@@ -1,8 +1,7 @@
 import { fetchCapped } from "@/lib/fetch-capped";
 
 const FETCH_TIMEOUT_MS = 10_000;
-// channelUrl boleh host mana pun dan ini jalan di cron tiap 2 menit, jadi ukurannya
-// dibatasi. Halaman /live YouTube yang asli ~1-2 MB.
+// Halaman /live YouTube yang asli ~1-2 MB.
 const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
@@ -14,16 +13,19 @@ function toLiveUrl(input: string): string {
   if (!/^https?:\/\//i.test(url)) {
     url = `https://www.youtube.com/${url.replace(/^\/+/, "")}`;
   }
-  url = url.replace(/\/+$/, "");
-  if (!/\/(live|watch)/.test(url)) url += "/live";
-  return url;
+  const parsed = new URL(url);
+  // Isi halamannya nentuin badge + link "Tonton" di halaman publik, jadi cuma YouTube yang dipercaya.
+  if (!/(^|\.)youtube\.com$|^youtu\.be$/.test(parsed.hostname)) throw new Error("Bukan alamat YouTube.");
+  // Dicek di path-nya, bukan di seluruh URL: link dari tombol Share bawa "?si=...".
+  if (!/\/(live|watch)/.test(parsed.pathname)) parsed.pathname = `${parsed.pathname.replace(/\/+$/, "")}/live`;
+  return parsed.href;
 }
 
 function extractCanonicalUrl(html: string): string | null {
   const href = /<link rel="canonical" href="([^"]+)"/.exec(html)?.[1];
   // Ke-observasi dari VPS tertentu: YouTube kadang beneran ngerender literal string
-  // "undefined" di sini (bukan URL asli, bukan kosong) -- treat itu sebagai "gak ada".
-  return href && href !== "undefined" ? href : null;
+  // "undefined" di sini (bukan URL asli, bukan kosong) -- selain URL video dianggap "gak ada".
+  return href && /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]+$/.test(href) ? href : null;
 }
 
 // Last-resort banget kalau parsing JSON di bawah gagal total -- lebih longgar (nangkep
@@ -228,14 +230,14 @@ export async function checkYoutubeLive(channelUrl: string, apiKey?: string | nul
   try {
     if (apiKey) return await checkYoutubeLiveViaApi(channelUrl, apiKey);
 
-    const { res, buffer } = await fetchCapped(toLiveUrl(channelUrl), {
+    const res = await fetchCapped(toLiveUrl(channelUrl), {
       maxBytes: MAX_PAGE_BYTES,
       timeoutMs: FETCH_TIMEOUT_MS,
       headers: { "User-Agent": BROWSER_USER_AGENT },
     });
     if (!res.ok) return null;
 
-    const html = buffer.toString("utf8");
+    const html = res.buffer.toString("utf8");
     const { verdict, videoId } = judgeLiveStatus(html);
     if (verdict === "unknown") return null;
     if (verdict === "offline") return { isLive: false, videoUrl: null };
@@ -243,11 +245,7 @@ export async function checkYoutubeLive(channelUrl: string, apiKey?: string | nul
     const canonical = extractCanonicalUrl(html);
     const videoUrl = videoId
       ? `https://www.youtube.com/watch?v=${videoId}`
-      : canonical?.includes("/watch")
-        ? canonical
-        : extractVideoId(html)
-          ? `https://www.youtube.com/watch?v=${extractVideoId(html)}`
-          : null;
+      : (canonical ?? (extractVideoId(html) ? `https://www.youtube.com/watch?v=${extractVideoId(html)}` : null));
     // Live tapi gak ketemu URL video sama sekali -- datanya gak lengkap, aman-nya diemin
     // (null) daripada nge-flag live tanpa videoUrl (badge butuh itu buat link "Tonton").
     if (!videoUrl) return null;

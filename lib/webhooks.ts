@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { and, eq, lte } from "drizzle-orm";
-import { assertSafeUrl } from "@/lib/safe-url";
+import { fetchCapped } from "@/lib/fetch-capped";
 import { db } from "@/lib/db";
 import { webhookQueue, webhooks } from "@/lib/db/schema";
 
@@ -24,8 +24,7 @@ async function deliverOne(
   webhook: typeof webhooks.$inferSelect,
 ) {
   try {
-    await assertSafeUrl(webhook.targetUrl);
-    const res = await fetch(webhook.targetUrl, {
+    const res = await fetchCapped(webhook.targetUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -33,8 +32,9 @@ async function deliverOne(
         "X-KitabLink-Event": webhook.eventType,
       },
       body: queueRow.payloadJson,
-      redirect: "error", // redirect bisa nyasar ke alamat yang assertSafeUrl tolak
-      signal: AbortSignal.timeout(10_000),
+      maxBytes: 0,
+      maxRedirects: 0, // redirect dianggap gagal, payload-nya gak diterusin ke alamat lain
+      timeoutMs: 10_000,
     });
 
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

@@ -3,13 +3,19 @@
 //
 // Test lewat public API (checkYoutubeLive), bukan internal (extractPlayerResponse dkk) --
 // itu yang beneran jadi kontrak ke caller (live-badge-check.ts, scheduled-rules.ts).
-// Mock cuma global fetch, bukan mock library.
+// Halaman /live diambil lewat node:https (lib/fetch-capped.ts), API resminya lewat fetch.
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
+import https from "node:https";
+import { PassThrough, Readable } from "node:stream";
 import { checkYoutubeLive, validateYoutubeApiKey } from "./youtube-live";
 
 function mockFetch(html: string, ok = true) {
-  mock.method(globalThis, "fetch", async () => new Response(html, { status: ok ? 200 : 500 }));
+  return mock.method(https, "request", (_url: URL, _options: unknown, jawab: (res: unknown) => void) => {
+    const res = Object.assign(Readable.from([Buffer.from(html)]), { statusCode: ok ? 200 : 500, headers: {} });
+    process.nextTick(jawab, res);
+    return new PassThrough();
+  });
 }
 
 function playerResponseHtml(obj: unknown): string {
@@ -99,11 +105,44 @@ test("HTTP gak ok -> null", async (t) => {
 
 test("fetch throw (network error) -> null, bukan crash", async (t) => {
   t.after(() => mock.restoreAll());
-  mock.method(globalThis, "fetch", async () => {
+  mock.method(https, "request", () => {
     throw new Error("network down");
   });
   const status = await checkYoutubeLive("@Kurohiko");
   assert.equal(status, null);
+});
+
+test("alamat channel dalam bentuk apa pun diarahin ke halaman /live-nya", async (t) => {
+  t.after(() => mock.restoreAll());
+  const palsu = mockFetch("");
+  const tujuan: Record<string, string> = {
+    "@nama": "https://www.youtube.com/@nama/live",
+    "https://youtube.com/@nama/": "https://youtube.com/@nama/live",
+    "https://www.youtube.com/@nama?si=AbC123": "https://www.youtube.com/@nama/live?si=AbC123", // tombol Share
+    "https://www.youtube.com/@nama?x=/live": "https://www.youtube.com/@nama/live?x=/live",
+    "https://www.youtube.com/@nama/live": "https://www.youtube.com/@nama/live",
+    "https://www.youtube.com/watch?v=SU1xgdSGU7M": "https://www.youtube.com/watch?v=SU1xgdSGU7M",
+  };
+  for (const [input, url] of Object.entries(tujuan)) {
+    await checkYoutubeLive(input);
+    assert.equal(String(palsu.mock.calls.at(-1)?.arguments[0]), url, input);
+  }
+});
+
+test("host selain YouTube gak pernah dihubungi, link video dari halaman cuma dipercaya kalau ke YouTube", async (t) => {
+  t.after(() => mock.restoreAll());
+  const live = { microformat: { playerMicroformatRenderer: { liveBroadcastDetails: { isLiveNow: true } } } };
+  const kanonik = (href: string) => `<link rel="canonical" href="${href}">${playerResponseHtml(live)}`;
+
+  const palsu = mockFetch(kanonik("https://evil.test/watch?v=abc"));
+  for (const url of ["http://169.254.169.254/x/live", "https://evil.test/live", "https://youtube.com.evil.test/live"]) {
+    assert.equal(await checkYoutubeLive(url), null, url);
+  }
+  assert.equal(palsu.mock.callCount(), 0);
+  assert.equal(await checkYoutubeLive("https://m.youtube.com/@Kurohiko"), null); // kanonik ke evil.test dibuang
+
+  mockFetch(kanonik("https://www.youtube.com/watch?v=SU1xgdSGU7M"));
+  assert.equal((await checkYoutubeLive("@Kurohiko"))?.videoUrl, "https://www.youtube.com/watch?v=SU1xgdSGU7M");
 });
 
 // ─── Jalur YouTube Data API (apiKey diisi) ──────────────────────────────────────────────

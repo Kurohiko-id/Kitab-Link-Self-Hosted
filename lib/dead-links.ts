@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { fetchCapped } from "@/lib/fetch-capped";
 import { links } from "@/lib/db/schema";
 
 const CHECK_TIMEOUT_MS = 8000;
@@ -9,13 +10,13 @@ const FAILURE_THRESHOLD = 2;
 const USER_AGENT = "Mozilla/5.0 (compatible; KitabLinkBot/1.0; +link-health-check)";
 
 async function pingUrl(url: string): Promise<boolean> {
-  const options = { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) };
+  const options = { maxBytes: 0, timeoutMs: CHECK_TIMEOUT_MS, headers: { "User-Agent": USER_AGENT } };
   try {
     // HEAD dulu (hemat bandwidth) -- sebagian server nolak/gak dukung HEAD (405/403),
     // baru fallback ke GET beneran buat server yang begitu.
-    let res = await fetch(url, { method: "HEAD", redirect: "follow", ...options });
+    let res = await fetchCapped(url, { ...options, method: "HEAD" });
     if (res.status === 405 || res.status === 403) {
-      res = await fetch(url, { method: "GET", redirect: "follow", ...options });
+      res = await fetchCapped(url, options);
     }
     return res.ok;
   } catch {

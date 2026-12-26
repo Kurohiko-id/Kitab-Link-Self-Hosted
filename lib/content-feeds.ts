@@ -1,4 +1,6 @@
 import Parser from "rss-parser";
+// @ts-expect-error -- rss-parser gak nyediain tipe buat file dalamnya
+import parserUtils from "rss-parser/lib/utils";
 import { eq } from "drizzle-orm";
 import { assertSafeUrl } from "@/lib/safe-url";
 import { fetchCapped } from "@/lib/fetch-capped";
@@ -26,8 +28,8 @@ const FEED_HEADERS = {
 };
 
 // BOM menang atas charset di Content-Type. Charset kosong atau gak dikenal -> UTF-8.
-function decodeFeed(buffer: Buffer, contentType: string | null): string {
-  let charset = /charset\s*=\s*["']?([^"';\s]+)/i.exec(contentType ?? "")?.[1] ?? "utf-8";
+function decodeFeed(buffer: Buffer, contentType: string): string {
+  let charset = /charset\s*=\s*["']?([^"';\s]+)/i.exec(contentType)?.[1] ?? "utf-8";
   if (buffer[0] === 0xff && buffer[1] === 0xfe) charset = "utf-16le";
   else if (buffer[0] === 0xfe && buffer[1] === 0xff) charset = "utf-16be";
   else if (buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) charset = "utf-8";
@@ -40,14 +42,13 @@ function decodeFeed(buffer: Buffer, contentType: string | null): string {
 
 // Ambil XML feed dengan batas ukuran, lalu parse string-nya (BUKAN parser.parseURL).
 async function fetchAndParseFeed(feedUrl: string) {
-  await assertSafeUrl(feedUrl);
-  const { res, buffer } = await fetchCapped(feedUrl, {
+  const res = await fetchCapped(feedUrl, {
     maxBytes: MAX_FEED_BYTES,
     timeoutMs: FEED_FETCH_TIMEOUT_MS,
     headers: FEED_HEADERS,
   });
   if (!res.ok) throw new Error(`Feed fetch gagal: HTTP ${res.status}`);
-  return parser.parseString(decodeFeed(buffer, res.headers.get("content-type")));
+  return feedParser.parseString(decodeFeed(res.buffer, res.contentType));
 }
 
 type FeedItem = Parser.Item & {
@@ -57,7 +58,18 @@ type FeedItem = Parser.Item & {
   mediaThumbnail?: Record<string, unknown>;
 };
 
-const parser = new Parser<Record<string, unknown>, FeedItem>({
+// Bawaannya nyari ">" sampai ujung teks di TIAP "<", jadi feed 200 KB yang isinya "<" semua ngebekuin seluruh
+// server 44 detik (batas waktu gak nolong, yang macet CPU-nya). Sesudah ">" terakhir gak mungkin ada tag yang
+// ketutup, jadi yang diproses cuma sampai situ, dan tiap "<" pasti ketemu pasangannya. "5 < 6" bukan tag.
+// Sederet tag blok = satu baris baru: deskripsinya dirender whitespace-pre-line, baris kosong bakal keliatan.
+parserUtils.stripHtml = (html: string) => {
+  const end = html.lastIndexOf(">") + 1;
+  const tag = /<(?:(\/?(?:h|br|p|ul|ol|li|blockquote|section|table|tr|div))|[a-z/!?])[^>]*>/gi;
+  const text = html.slice(0, end).replace(tag, (_tag, block) => (block ? "\0" : "")) + html.slice(end);
+  return text.split("\0").map((line) => line.trim()).filter(Boolean).join("\n");
+};
+
+export const feedParser = new Parser<Record<string, unknown>, FeedItem>({
   timeout: 8000,
   customFields: {
     // Rename tag XML -> nama properti di object item (lihat FeedItem di atas).
@@ -96,14 +108,22 @@ const MAX_THUMBNAIL_WIDTH = 800;
 
 async function tryFetchThumbnail(url: string): Promise<string | null> {
   try {
-    await assertSafeUrl(url);
-    const { res, buffer } = await fetchCapped(url, { maxBytes: MAX_THUMBNAIL_BYTES, timeoutMs: 8000 });
-    if (!res.ok) return null;
-    if (!(res.headers.get("content-type") ?? "").startsWith("image/")) return null;
-    const webp = await processImage(buffer, MAX_THUMBNAIL_WIDTH);
+    const res = await fetchCapped(url, { maxBytes: MAX_THUMBNAIL_BYTES });
+    if (!res.ok || !res.contentType.startsWith("image/")) return null;
+    const webp = await processImage(res.buffer, MAX_THUMBNAIL_WIDTH);
     return await saveImage(webp, "link-thumbnails");
   } catch {
     return null; // Rich card tetap dibikin, cuma tanpa gambar -- bukan alasan buat skip seluruh item.
+  }
+}
+
+// Link-nya ditulis penerbit feed. Yang relatif diselesaiin ke alamat feed-nya; selain http(s), alamat
+// terlarang, atau kosong -> null (item-nya dilewat).
+function itemUrl(item: FeedItem, feedUrl: string): string | null {
+  try {
+    return item.link ? assertSafeUrl(new URL(item.link, feedUrl)).href : null;
+  } catch {
+    return null;
   }
 }
 
@@ -135,6 +155,8 @@ async function processSingleFeed(feed: ContentFeedRow) {
     // Diproses dari yang paling lama ke paling baru -> item paling baru diinsert TERAKHIR
     // dengan orderIndex terkecil, jadi nangkring paling atas grup.
     for (const item of [...newItems].reverse()) {
+      const url = itemUrl(item, feed.feedUrl);
+      if (!url) continue;
       const thumbnailPath = feed.richPreview ? await tryFetchThumbnail(extractThumbnailUrl(item) ?? "") : null;
 
       const title = item.title || "Untitled";
@@ -143,7 +165,7 @@ async function processSingleFeed(feed: ContentFeedRow) {
         groupId: feed.groupId,
         orderIndex: nextOrder,
         title,
-        url: item.link || "",
+        url,
         description: feed.richPreview ? (item.contentSnippet?.slice(0, 200) ?? null) : null,
         displayStyle: feed.richPreview ? "rich" : "pill",
         thumbnailPath,

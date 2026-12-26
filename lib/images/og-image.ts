@@ -1,11 +1,16 @@
-import { assertSafeUrl } from "@/lib/safe-url";
 import { fetchCapped } from "@/lib/fetch-capped";
 import { extractYoutubeId } from "@/lib/link-render";
 
-const OG_IMAGE_PATTERNS = [
-  /<meta[^>]+property=["']og:image["'][^>]*content=["']([^"']+)["']/i,
-  /<meta[^>]+content=["']([^"']+)["'][^>]*property=["']og:image["']/i,
-];
+// Tag-nya diambil dulu satu-satu dengan panjang terbatas, baru dilihat isinya. Satu pola panjang langsung ke
+// seluruh halaman bisa ngebekuin server berjam-jam kalau isinya "<meta " berulang.
+const META_TAG = /<meta\b[^<>]{0,4000}>/gi;
+
+function findOgImage(html: string): string | undefined {
+  for (const [tag] of html.matchAll(META_TAG)) {
+    const url = /[\s"'/]property=["']og:image["']/i.test(tag) && /[\s"'/]content=["']([^"']+)["']/i.exec(tag)?.[1];
+    if (url) return url;
+  }
+}
 
 const FETCH_TIMEOUT_MS = 5000;
 // Situs yang di-link = pihak luar, ukurannya wajib dibatasi (lihat lib/fetch-capped.ts).
@@ -14,11 +19,8 @@ const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 
 async function fetchImageBuffer(imageUrl: string): Promise<Buffer | null> {
   try {
-    await assertSafeUrl(imageUrl);
-    const { res, buffer } = await fetchCapped(imageUrl, { maxBytes: MAX_IMAGE_BYTES, timeoutMs: FETCH_TIMEOUT_MS });
-    if (!res.ok) return null;
-    if (!(res.headers.get("content-type") ?? "").startsWith("image/")) return null;
-    return buffer;
+    const res = await fetchCapped(imageUrl, { maxBytes: MAX_IMAGE_BYTES, timeoutMs: FETCH_TIMEOUT_MS });
+    return res.ok && res.contentType.startsWith("image/") ? res.buffer : null;
   } catch {
     return null;
   }
@@ -49,8 +51,7 @@ export async function fetchOgImageBuffer(pageUrl: string): Promise<Buffer | null
   }
 
   try {
-    await assertSafeUrl(pageUrl);
-    const { res: pageRes, buffer } = await fetchCapped(pageUrl, {
+    const res = await fetchCapped(pageUrl, {
       maxBytes: MAX_PAGE_BYTES,
       timeoutMs: FETCH_TIMEOUT_MS,
       headers: {
@@ -63,15 +64,11 @@ export async function fetchOgImageBuffer(pageUrl: string): Promise<Buffer | null
         "Accept-Language": "en-US,en;q=0.9",
       },
     });
-    if (!pageRes.ok) return null;
-    if (!(pageRes.headers.get("content-type") ?? "").includes("text/html")) return null;
+    if (!res.ok || !res.contentType.includes("text/html")) return null;
 
-    const html = buffer.toString("utf8");
-    const match = OG_IMAGE_PATTERNS.map((pattern) => pattern.exec(html)).find(Boolean);
-    if (!match) return null;
-
-    const imageUrl = new URL(match[1], pageUrl).toString();
-    return await fetchImageBuffer(imageUrl);
+    const html = res.buffer.toString("utf8");
+    const imageUrl = findOgImage(html);
+    return imageUrl ? await fetchImageBuffer(new URL(imageUrl, pageUrl).toString()) : null;
   } catch {
     return null;
   }
