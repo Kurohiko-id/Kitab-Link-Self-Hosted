@@ -7,7 +7,8 @@ import { pages, users } from "@/lib/db/schema";
 import { requireOwnedPage } from "@/lib/db/pages";
 import { requireSession } from "@/lib/auth/require-session";
 import { createSession } from "@/lib/auth/session";
-import { hashPassword, verifyPassword } from "@/lib/auth/password";
+import { reauthError } from "@/lib/auth/reauth";
+import { hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/auth/password";
 import { parseProfileData } from "@/lib/profile";
 import { getDictionary, type Locale } from "@/lib/i18n";
 import { processImage, processFavicon } from "@/lib/images/process-image";
@@ -147,14 +148,16 @@ export async function changePasswordAction(
   const currentPassword = String(formData.get("currentPassword") ?? "");
   const newPassword = String(formData.get("newPassword") ?? "");
 
-  if (newPassword.length < 8) {
+  if (newPassword.length < MIN_PASSWORD_LENGTH) {
     return { error: t.settings.passwordTooShort };
+  }
+  if (newPassword.length > MAX_PASSWORD_LENGTH) {
+    return { error: t.resetPassword.passwordTooLong };
   }
 
   const [user] = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
-  if (!user || !(await verifyPassword(user.passwordHash, currentPassword))) {
-    return { error: t.settings.currentPasswordWrong };
-  }
+  const error = await reauthError(user, currentPassword, t);
+  if (error) return { error };
 
   const passwordHash = await hashPassword(newPassword);
   // Naikin sessionVersion -> semua session cookie lama (device lain, sesi yang kecolong) langsung
@@ -203,9 +206,8 @@ export async function updateAccountAction(
   // ke-tinggal kebuka gak bisa diem-diem dipake ganti kredensial login tanpa tau password-nya.
   // Avatar/nama doang (username sama kayak semula) gak perlu ini.
   if (username !== current.username) {
-    if (!currentPassword || !(await verifyPassword(current.passwordHash, currentPassword))) {
-      return { error: t.dashboard.currentPasswordWrongError };
-    }
+    const error = await reauthError(current, currentPassword, t, t.dashboard.currentPasswordWrongError);
+    if (error) return { error };
     const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.username, username)).limit(1);
     if (existing && existing.id !== session.userId) {
       return { error: t.dashboard.usernameTakenError };

@@ -227,7 +227,7 @@ export function TotpSettings({
             biar session yang kecolong sesaat gak bisa daftarin/ganti authenticator 2FA. */}
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="enrollTotpPassword">{t.settings.currentPasswordLabel}</Label>
-          <Input id="enrollTotpPassword" name="password" type="password" required autoComplete="current-password" className="max-w-xs" />
+          <Input id="enrollTotpPassword" name="password" type="password" required maxLength={200} autoComplete="current-password" className="max-w-xs" />
         </div>
         {confirmState?.error ? <p className="text-sm text-destructive">{confirmState.error}</p> : null}
         <div className="flex gap-2">
@@ -272,7 +272,7 @@ export function TotpSettings({
               </DialogHeader>
               <div className="mt-4 flex flex-col gap-1.5">
                 <Label htmlFor="disableTotpPassword">{t.settings.currentPasswordLabel}</Label>
-                <Input id="disableTotpPassword" name="password" type="password" required autoComplete="current-password" />
+                <Input id="disableTotpPassword" name="password" type="password" required maxLength={200} autoComplete="current-password" />
               </div>
               {disableState?.error ? <p className="mt-2 text-sm text-destructive">{disableState.error}</p> : null}
               <DialogFooter className="mt-4">
@@ -308,7 +308,7 @@ export function TotpSettings({
               </DialogHeader>
               <div className="mt-4 flex flex-col gap-1.5">
                 <Label htmlFor="regenerateTotpPassword">{t.settings.currentPasswordLabel}</Label>
-                <Input id="regenerateTotpPassword" name="password" type="password" required autoComplete="current-password" />
+                <Input id="regenerateTotpPassword" name="password" type="password" required maxLength={200} autoComplete="current-password" />
               </div>
               {regenerateError ? <p className="mt-2 text-sm text-destructive">{regenerateError}</p> : null}
               <DialogFooter className="mt-4">

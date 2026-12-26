@@ -8,7 +8,8 @@ import { pageAccessCodes, pages } from "@/lib/db/schema";
 import { requireOwnedPage } from "@/lib/db/pages";
 import { grantPageAccess } from "@/lib/auth/page-session";
 import { isLockedOut, recordFailedAttempt, clearAttempts } from "@/lib/auth/unlock-rate-limit";
-import { hashPassword, verifyPassword } from "@/lib/auth/password";
+import { clientAddress } from "@/lib/auth/client-address";
+import { hashPassword, verifyPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/auth/password";
 import { getPublicDictionary, type PublicLocale } from "@/lib/public-i18n";
 import { getDictionary, type Locale } from "@/lib/i18n";
 
@@ -34,12 +35,13 @@ export async function unlockPage(
   if (!page) return { error: pt.wrongPasswordError };
 
   const rlKey = `page:${pageId}`;
-  if (isLockedOut(rlKey)) {
+  const client = await clientAddress();
+  if (isLockedOut(rlKey, client)) {
     return { error: pt.tooManyAttemptsError };
   }
   // Dicatat SEBELUM verifikasi (dihapus kalau sukses) -- argon2 itu async, jadi kalau dicatat
   // sesudahnya, banyak request barengan lolos semua sebelum hitungannya sempat naik.
-  recordFailedAttempt(rlKey);
+  recordFailedAttempt(rlKey, true, client);
 
   const password = String(formData.get("password") ?? "");
 
@@ -71,7 +73,7 @@ export async function unlockPage(
     return { error: pt.wrongPasswordError };
   }
 
-  clearAttempts(rlKey);
+  clearAttempts(rlKey, client);
   await grantPageAccess(pageId, page.accessVersion, codeExpiresAt?.getTime());
   redirect(redirectTo);
 }
@@ -84,9 +86,10 @@ export async function createTempAccessAction(locale: Locale, pageId: number, cod
   const t = getDictionary(locale);
   await requireOwnedPage(pageId);
   const trimmed = code.trim();
-  if (trimmed.length < 4) return { error: t.settings.tempAccessCodeTooShort };
+  if (trimmed.length < MIN_PASSWORD_LENGTH) return { error: t.settings.tempAccessCodeTooShort };
+  if (trimmed.length > MAX_PASSWORD_LENGTH) return { error: t.resetPassword.passwordTooLong };
 
-  const hours = Math.min(MAX_DURATION_HOURS, Math.max(1, Math.round(durationHours)));
+  const hours = Math.min(MAX_DURATION_HOURS, Math.max(1, Math.round(durationHours) || 1));
   const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000);
   const codeHash = await hashPassword(trimmed);
 

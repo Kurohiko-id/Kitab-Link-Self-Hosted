@@ -44,6 +44,7 @@ export function PasswordForm({
                 name="password"
                 type={showPassword ? "text" : "password"}
                 required
+                maxLength={200}
                 autoFocus
                 placeholder={pt.passwordFieldPlaceholder}
                 className="w-full rounded-xl border border-input bg-muted/40 py-3 pr-10 pl-10 text-sm text-foreground outline-none transition-all placeholder:text-muted-foreground focus:bg-background focus:ring-2 focus:ring-primary"

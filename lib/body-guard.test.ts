@@ -22,6 +22,7 @@ before(async () => {
   // Handler nunggu body selesai baru jawab jumlah byte-nya, kayak Next pas ada proxy.ts.
   server = http.createServer((req, res) => {
     diterusin++;
+    if (req.url === "/alamat") return res.end(String(req.headers["x-forwarded-for"]));
     let n = 0;
     req.on("data", (d) => (n += d.length));
     req.on("error", () => {});
@@ -93,5 +94,24 @@ test("413 selalu kebaca walau klien masih ngirim body", async () => {
       const { status } = await post(ukuran, Buffer.alloc(5 * MB));
       assert.equal(status, 413);
     }
+  }
+});
+
+test("X-Forwarded-For cuma dipercaya dari proxy sendiri, bukan dari yang nyambung langsung", async () => {
+  const kirim = async (asal: string | undefined) => {
+    server.prependOnceListener("connection", (socket) => Object.defineProperty(socket, "remoteAddress", { value: asal }));
+    const res = await new Promise<http.IncomingMessage>((ok) =>
+      http.get({ port, host: "127.0.0.1", path: "/alamat", agent: false, headers: { "x-forwarded-for": "6.6.6.6" } }, ok),
+    );
+    let teks = "";
+    for await (const d of res) teks += d;
+    return teks;
+  };
+  for (const proxy of ["127.0.0.1", "::1", "172.18.0.3", "::ffff:172.18.0.3", "10.0.0.2", "100.64.1.1", "fd00::5"]) {
+    assert.equal(await kirim(proxy), "6.6.6.6", proxy);
+  }
+  // undefined = koneksinya udah keburu diputus pengirimnya, alamatnya gak bisa dibaca lagi.
+  for (const internet of ["203.0.113.5", "::ffff:203.0.113.5", "2001:db8::1", undefined]) {
+    assert.equal(await kirim(internet), "undefined", internet); // Next yang ngisi dari alamat koneksinya
   }
 });

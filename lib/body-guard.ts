@@ -1,4 +1,5 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import { BlockList, isIP } from "node:net";
 import { SESSION_COOKIE, readSignedToken } from "@/lib/auth/signed-cookie";
 
 // Karena ada proxy.ts, Next nahan SELURUH body di memori (sampai proxyClientMaxBodySize,
@@ -61,12 +62,35 @@ function allowBody(req: IncomingMessage, res: ServerResponse): boolean {
   return true;
 }
 
+// Alamat privat = reverse proxy di mesin/jaringan yang sama (100.64.0.0/10: Tailscale & beberapa PaaS).
+const PRIVATE = new BlockList();
+PRIVATE.addSubnet("10.0.0.0", 8);
+PRIVATE.addSubnet("172.16.0.0", 12);
+PRIVATE.addSubnet("192.168.0.0", 16);
+PRIVATE.addSubnet("127.0.0.0", 8);
+PRIVATE.addSubnet("100.64.0.0", 10);
+PRIVATE.addAddress("::1", "ipv6");
+PRIVATE.addSubnet("fc00::", 7, "ipv6");
+PRIVATE.addSubnet("fe80::", 10, "ipv6");
+
+// X-Forwarded-For cuma dipercaya dari proxy sendiri. Yang nyambung langsung dari internet (mode
+// IP:3000) bisa ngarang isinya buat ngakalin rate limit login, jadi dibuang -- Next ngisi ulang dari
+// alamat koneksinya (lihat lib/auth/client-address.ts).
+function dropForgedAddress(req: IncomingMessage): void {
+  const ip = req.socket.remoteAddress ?? "";
+  // Alamat yang gak kebaca (koneksinya udah diputus duluan) dianggap dari internet.
+  if (!isIP(ip) || !PRIVATE.check(ip, isIP(ip) === 6 ? "ipv6" : "ipv4")) delete req.headers["x-forwarded-for"];
+}
+
 // Server http-nya dibikin Next sendiri dan gak ada hook resmi sebelum body dibuffer, jadi nempel
 // di Server.prototype.emit (cara yang sama dipakai instrumentasi http OpenTelemetry).
 export function installBodyGuard(): void {
   const emit = http.Server.prototype.emit;
   http.Server.prototype.emit = function (this: http.Server, event: string | symbol, ...args: unknown[]): boolean {
-    if (event === "request" && !allowBody(args[0] as IncomingMessage, args[1] as ServerResponse)) return true;
+    if (event === "request") {
+      dropForgedAddress(args[0] as IncomingMessage);
+      if (!allowBody(args[0] as IncomingMessage, args[1] as ServerResponse)) return true;
+    }
     return Reflect.apply(emit, this, [event, ...args]);
   };
 }

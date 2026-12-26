@@ -48,7 +48,7 @@ export function SetupForm({
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="password">{t.setup.password}</Label>
-            <Input id="password" name="password" type="password" required autoComplete="new-password" minLength={8} />
+            <Input id="password" name="password" type="password" required maxLength={200} autoComplete="new-password" minLength={8} />
           </div>
           {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
           <Button type="submit" disabled={pending}>

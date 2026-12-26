@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { pages, users } from "@/lib/db/schema";
 import { requireSession } from "@/lib/auth/require-session";
 import { createPageForUser, requireOwnedPage, RESERVED_SLUGS, SLUG_PATTERN } from "@/lib/db/pages";
-import { hashPassword } from "@/lib/auth/password";
+import { hashPassword, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/auth/password";
 import { getDictionary, type Locale } from "@/lib/i18n";
 import { parseProfileData } from "@/lib/profile";
 
@@ -63,6 +63,11 @@ export async function changeSlugAction(
 export async function setPagePassword(pageId: number, formData: FormData) {
   await requireOwnedPage(pageId);
   const password = String(formData.get("password") ?? "");
+  // Kosong = hapus password-nya. Panjangnya udah dijaga form (minLength/maxLength), ini buat yang
+  // manggil action-nya langsung.
+  if (password && (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH)) {
+    throw new Error("Password halaman harus 8-200 karakter.");
+  }
 
   const passwordHash = password ? await hashPassword(password) : null;
   // Ganti/hapus password page naikin accessVersion -> cookie kitab_page_<id> lama ditolak

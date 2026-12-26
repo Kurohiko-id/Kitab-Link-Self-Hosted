@@ -171,6 +171,7 @@ function TempAccessCreator({ pageId, t, locale }: { pageId: number; t: Dictionar
             type="password"
             value={code}
             onChange={(e) => setCode(e.target.value)}
+            maxLength={200}
             placeholder={t.settings.tempAccessCodePlaceholder}
             className="bg-background"
           />
@@ -202,7 +203,7 @@ function TempAccessCreator({ pageId, t, locale }: { pageId: number; t: Dictionar
             className="bg-background"
           />
         </div>
-        <Button type="button" size="sm" disabled={pending || code.trim().length < 4} onClick={handleCreate}>
+        <Button type="button" size="sm" disabled={pending || code.trim().length < 8} onClick={handleCreate}>
           {pending ? t.common.saving : t.settings.tempAccessCreate}
         </Button>
       </div>
@@ -290,7 +291,8 @@ function PageAccessTab({
               name="password"
               type="password"
               required
-              minLength={4}
+              minLength={8}
+              maxLength={200}
               autoComplete="new-password"
               placeholder={t.domain.passwordPlaceholder}
             />
@@ -501,11 +503,11 @@ function SecurityTab({
         <form action={formAction} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="currentPassword">{t.settings.currentPasswordLabel}</Label>
-            <Input id="currentPassword" name="currentPassword" type="password" required autoComplete="current-password" />
+            <Input id="currentPassword" name="currentPassword" type="password" required maxLength={200} autoComplete="current-password" />
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="newPassword">{t.settings.newPasswordLabel}</Label>
-            <Input id="newPassword" name="newPassword" type="password" required minLength={8} autoComplete="new-password" />
+            <Input id="newPassword" name="newPassword" type="password" required maxLength={200} minLength={8} autoComplete="new-password" />
           </div>
           {state?.error ? <p className="text-sm text-destructive">{state.error}</p> : null}
           {state?.success ? <p className="text-sm text-emerald-600">{t.settings.passwordChangedSuccess}</p> : null}

@@ -182,7 +182,7 @@ export function SidebarAccount({
               <p className="text-sm text-muted-foreground">{t.dashboard.confirmPasswordDesc}</p>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="currentPassword">{t.dashboard.currentPasswordLabel}</Label>
-                <Input id="currentPassword" name="currentPassword" type="password" required autoFocus autoComplete="off" />
+                <Input id="currentPassword" name="currentPassword" type="password" required maxLength={200} autoFocus autoComplete="off" />
               </div>
 
               {error ? <p className="text-sm text-destructive">{error}</p> : null}
