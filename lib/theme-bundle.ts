@@ -1,10 +1,16 @@
 import { FONT_UPLOAD_EXTENSIONS } from "@/lib/font-library";
-import { processImage } from "@/lib/images/process-image";
+import { countPixels, processImage } from "@/lib/images/process-image";
 import type { ThemeTokens } from "@/lib/theme";
 
 export const BUNDLE_VERSION = 2;
 export const MAX_BUNDLE_ASSETS = 100;
 export const MAX_BUNDLE_BYTES = 15 * 1024 * 1024; // total ukuran aset setelah di-decode
+// Hasil ekspor sendiri lebarnya maksimal 1600 px, dan WebP mentok di 16383 px tingginya = 26 MP.
+// Latar animasi dihitung per frame, total semua frame-nya udah dibatasi sharp sendiri (268 MP).
+export const MAX_IMAGE_PIXELS = 30_000_000;
+// Total semua gambar tombol: 100 tombol potret hasil ekspor sendiri (455 MP) masih muat. Paling berat
+// puluhan detik CPU, di luar thread utama.
+export const MAX_BUNDLE_PIXELS = 500_000_000;
 const IMAGE_EXTENSIONS = ["webp", "png", "jpg", "jpeg", "gif"];
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
@@ -66,14 +72,22 @@ export function buildBundle(input: {
 // boleh ninggalin import setengah jalan (sebagian image button udah ke-create).
 export async function convertBundleImages(
   bundle: ParsedBundle,
-): Promise<{ background: Buffer | null; buttons: { label: string; webp: Buffer }[] } | { error: "bad_asset" }> {
+): Promise<{ background: Buffer | null; buttons: { label: string; webp: Buffer }[] } | { error: "bad_asset" | "too_large" }> {
   try {
-    const background = bundle.background ? await processImage(bundle.background.data, 1600, true) : null;
-    const buttons: { label: string; webp: Buffer }[] = [];
-    for (const button of bundle.buttons) {
-      buttons.push({ label: button.label, webp: await processImage(button.image.data, 1600) });
+    // Semua ukuran dilihat dulu dari header-nya, baru ada yang dibuka.
+    if (bundle.background && (await countPixels(bundle.background.data)) > MAX_IMAGE_PIXELS) return { error: "too_large" };
+    const images = new Set(bundle.buttons.map((button) => button.image)); // satu aset bisa ditunjuk banyak tombol
+    let pixels = 0;
+    for (const image of images) {
+      const size = await countPixels(image.data);
+      pixels += size;
+      if (size > MAX_IMAGE_PIXELS || pixels > MAX_BUNDLE_PIXELS) return { error: "too_large" };
     }
-    return { background, buttons };
+
+    const background = bundle.background ? await processImage(bundle.background.data, 1600, true) : null;
+    const done = new Map<LoadedAsset, Buffer>();
+    for (const image of images) done.set(image, await processImage(image.data, 1600));
+    return { background, buttons: bundle.buttons.map(({ label, image }) => ({ label, webp: done.get(image)! })) };
   } catch {
     return { error: "bad_asset" };
   }
@@ -87,7 +101,7 @@ export function parseBundle(raw: unknown): ParsedBundle | { error: BundleError }
   }
   const rawAssets = typeof bundle.assets === "object" && bundle.assets !== null ? bundle.assets : {};
   const keys = Object.keys(rawAssets);
-  if (keys.length > MAX_BUNDLE_ASSETS) return { error: "too_large" };
+  if (keys.length > MAX_BUNDLE_ASSETS + 2) return { error: "too_large" }; // + latar dan font
 
   const decoded = new Map<string, LoadedAsset>();
   let total = 0;
@@ -115,7 +129,7 @@ export function parseBundle(raw: unknown): ParsedBundle | { error: BundleError }
 
   const buttons: ParsedBundle["buttons"] = [];
   const rawButtons = Array.isArray(bundle.imageButtons) ? bundle.imageButtons : [];
-  // Satu aset bisa ditunjuk berkali-kali, dan tiap tunjukan dikonversi ulang.
+  // Satu aset bisa ditunjuk berkali-kali, dan tiap tunjukan jadi satu file + satu baris di library.
   if (rawButtons.length > MAX_BUNDLE_ASSETS) return { error: "too_large" };
   for (const entry of rawButtons) {
     const label = typeof entry?.label === "string" ? entry.label.trim() : "";
